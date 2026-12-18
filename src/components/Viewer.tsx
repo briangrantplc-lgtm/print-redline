@@ -30,7 +30,7 @@ export default function Viewer({ print, job, me, onBack }: {
   const [page, setPage] = useState<PDFPageProxy | null>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [zoom, setZoom] = useState(1)
-  const [tool, setTool] = useState<Tool>('pen')
+  const [tool, setTool] = useState<Tool>(() => (window.matchMedia('(pointer: coarse)').matches ? 'pan' : 'pen'))
   const [color, setColor] = useState(COLORS[0])
   const [draft, setDraft] = useState<Draft>(null)
   const [textAt, setTextAt] = useState<Pt | null>(null)
@@ -77,23 +77,28 @@ export default function Viewer({ print, job, me, onBack }: {
   useEffect(() => {
     if (!doc) return
     let alive = true
-    let task: RenderTask | null = null
-    doc.getPage(pageNo).then(async (p) => {
+    doc.getPage(pageNo).then((p) => {
       if (!alive) return
       const vp = p.getViewport({ scale: 1 })
       setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(null)
       const el = stage.current!
       setZoom(Math.min(el.clientWidth / vp.width, el.clientHeight / vp.height) * 0.98)
       pendingScroll.current = { x: 0, y: 0 }
-      const s = Math.sqrt(BASE_PIXELS / (vp.width * vp.height))
-      const v = p.getViewport({ scale: s })
-      const cv = baseCv.current!
-      cv.width = Math.floor(v.width); cv.height = Math.floor(v.height)
-      task = p.render({ canvas: cv, canvasContext: cv.getContext('2d')!, viewport: v } as any)
-      await task.promise.catch(() => {})
     })
-    return () => { alive = false; task?.cancel() }
+    return () => { alive = false }
   }, [doc, pageNo])
+
+  // Draw the base image once the sheet (and its canvas) is on screen.
+  useEffect(() => {
+    const cv = baseCv.current
+    if (!page || !size || !cv) return
+    const s = Math.sqrt(BASE_PIXELS / (size.w * size.h))
+    const v = page.getViewport({ scale: s })
+    cv.width = Math.floor(v.width); cv.height = Math.floor(v.height)
+    const task = page.render({ canvas: cv, canvasContext: cv.getContext('2d')!, viewport: v } as any)
+    task.promise.catch(() => {})
+    return () => task.cancel()
+  }, [page, size])
 
   useLayoutEffect(() => {
     if (pendingScroll.current && stage.current) {
@@ -212,6 +217,7 @@ export default function Viewer({ print, job, me, onBack }: {
   }
 
   function onUp(e: React.PointerEvent) {
+    if (!pointers.current.has(e.pointerId)) return
     const wasPinch = pinch.current
     pointers.current.delete(e.pointerId)
     if (pointers.current.size < 2) pinch.current = null
@@ -287,7 +293,7 @@ export default function Viewer({ print, job, me, onBack }: {
             </svg>
             {textAt && (
               <form className="textbox" style={{ left: textAt[0] * zoom, top: textAt[1] * zoom - 20 }}
-                onSubmit={(e) => { e.preventDefault(); placeText() }} onPointerDown={(e) => e.stopPropagation()}>
+                onSubmit={(e) => { e.preventDefault(); placeText() }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                 <input autoFocus value={textVal} onChange={(e) => setTextVal(e.target.value)} placeholder="Type note"
                   onKeyDown={(e) => e.key === 'Escape' && setTextAt(null)} style={{ color }} />
                 <button className="primary">Add</button>
