@@ -29,17 +29,28 @@ export function useSynced<T extends Row>(table: string, column: string, value: s
     flushing.current = true
     try {
       for (;;) {
-        const head = readQ()[0]
-        if (!head) break
+        const q0 = readQ()
+        if (!q0.length) break
+        // Send a run of saves as one request (e.g. 200 pins found at once); deletes go one by one.
+        let n = 1
+        if (q0[0].op === 'save') while (n < q0.length && n < 200 && q0[n].op === 'save') n++
+        const batch = q0.slice(0, n)
         const now = new Date().toISOString()
-        const res = head.op === 'save'
-          ? await supabase.from(table).upsert({ ...head.row, deleted: false, updated_at: now })
-          : await supabase.from(table).update({ deleted: true, updated_at: now }).eq('id', head.row.id)
-        if (res.error) { console.warn(`${table} sync failed, will retry`, res.error.message); break }
-        // Re-read: more changes may have been queued while this one was uploading.
-        const q = readQ(), done = JSON.stringify(head)
-        const i = q.findIndex((p) => JSON.stringify(p) === done)
-        if (i >= 0) q.splice(i, 1)
+        const res = batch[0].op === 'save'
+          ? await supabase.from(table).upsert(batch.map((p) => ({ ...p.row, deleted: false, updated_at: now })))
+          : await supabase.from(table).update({ deleted: true, updated_at: now }).eq('id', batch[0].row.id)
+        if (res.error) {
+          console.warn(`${table} sync failed, will retry`, res.error.message)
+          // A pin this entry belongs to may still be uploading: try again shortly.
+          if (res.error.code === '23503') setTimeout(() => flush(), 3000)
+          break
+        }
+        // Re-read: more changes may have been queued while this batch was uploading.
+        const q = readQ()
+        for (const done of batch.map((b) => JSON.stringify(b))) {
+          const i = q.findIndex((p) => JSON.stringify(p) === done)
+          if (i >= 0) q.splice(i, 1)
+        }
         writeQ(q)
       }
       setPending(readQ().length)
