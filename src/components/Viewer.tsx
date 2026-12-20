@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
 import { useRedlines } from '../lib/sync'
-import type { Job, Print, Pt, Redline, Tool } from '../lib/types'
+import { useSynced } from '../lib/synced'
+import { SYMBOL_SCALE, findSymbol, makeTemplate, nearest, onText, readPage, renderInk, spanFeet, templatePreview, type Bitmap, type PageRead, type Template } from '../lib/printread'
+import type { Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
 import Shape from './Shape'
+import PinDialog, { KIND_NAME } from './PinDialog'
+import { ReadPanel, RunDialog, TeachDialog, sizeColor } from './FootageDialogs'
+import Report from './Report'
+import { locNames } from '../lib/report'
 
 const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: 'pan', label: 'Move / select', icon: '✋' },
@@ -15,22 +21,31 @@ const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: 'strike', label: 'Strike out', icon: '⨯' },
   { id: 'text', label: 'Text', icon: 'T' },
 ]
+const FOOTAGE_TOOLS: { id: Tool; label: string; icon: string }[] = [
+  { id: 'pan', label: 'Move / open pin', icon: '✋' },
+  { id: 'pole', label: 'Pole pin', icon: '◯' },
+  { id: 'terminal', label: 'Terminal pin', icon: '▢' },
+  { id: 'run', label: 'Cable run', icon: '〰' },
+  { id: 'teach', label: 'Teach symbol', icon: '🎯' },
+]
 const COLORS = ['#e00000', '#00a000', '#0050e0']
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 const BASE_PIXELS = 6_000_000
 const MAX_ZOOM = 12
 
 type Draft = Omit<Redline, 'id' | 'print_id'> | null
 
-export default function Viewer({ print, job, me, onBack }: {
-  print: Print; job: Job; me: { id: string; name: string }; onBack: () => void
+export default function Viewer({ print, job, crewName, me, onBack }: {
+  print: Print; job: Job; crewName: string; me: { id: string; name: string }; onBack: () => void
 }) {
+  const [mode, setMode] = useState<'markup' | 'footage'>(() => (localStorage.getItem('viewer-mode') as 'footage') || 'markup')
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [pageNo, setPageNo] = useState(1)
   const [page, setPage] = useState<PDFPageProxy | null>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [zoom, setZoom] = useState(1)
-  const [tool, setTool] = useState<Tool>(() => (window.matchMedia('(pointer: coarse)').matches ? 'pan' : 'pen'))
+  const [tool, setTool] = useState<Tool>(() => (mode === 'footage' || window.matchMedia('(pointer: coarse)').matches ? 'pan' : 'pen'))
   const [color, setColor] = useState(COLORS[0])
   const [draft, setDraft] = useState<Draft>(null)
   const [textAt, setTextAt] = useState<Pt | null>(null)
@@ -48,7 +63,24 @@ export default function Viewer({ print, job, me, onBack }: {
   const pinch = useRef<{ dist: number; zoom: number; px: number; py: number } | null>(null)
   const panLast = useRef<{ x: number; y: number } | null>(null)
 
-  const { redlines, add, remove, pending } = useRedlines(print.id, me)
+  const { redlines, add, remove, pending: redPending } = useRedlines(print.id, me)
+  const locs = useSynced<Loc>('locations', 'print_id', print.id)
+  const runs = useSynced<Run>('runs', 'print_id', print.id)
+  const entries = useSynced<Entry>('entries', 'print_id', print.id)
+  const symbols = useSynced<Symbol>('symbols', 'crew_id', job.crew_id)
+  const pending = redPending + locs.pending + runs.pending + entries.pending + symbols.pending
+
+  const [reads, setReads] = useState<Map<number, PageRead>>(new Map())
+  const [openLoc, setOpenLoc] = useState<string | null>(null)
+  const [runDraft, setRunDraft] = useState<RunPoint[] | null>(null)
+  const [editRun, setEditRun] = useState<{ run: Run; isNew: boolean } | null>(null)
+  const [teachBox, setTeachBox] = useState<{ a: Pt; b: Pt } | null>(null)
+  const [teachTpl, setTeachTpl] = useState<{ tpl: Template; preview: string } | null>(null)
+  const [panel, setPanel] = useState<'read' | 'report' | null>(null)
+  const [find, setFind] = useState<{ busy: boolean; progress: string | null; result: string | null }>({ busy: false, progress: null, result: null })
+  const inkCache = useRef<{ page: number; bmp: Bitmap } | null>(null)
+
+  useEffect(() => { localStorage.setItem('viewer-mode', mode) }, [mode])
 
   // Load the PDF (cached for offline use).
   useEffect(() => {
@@ -80,7 +112,8 @@ export default function Viewer({ print, job, me, onBack }: {
     doc.getPage(pageNo).then((p) => {
       if (!alive) return
       const vp = p.getViewport({ scale: 1 })
-      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(null)
+      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(null); setRunDraft(null)
+      readPage(p).then((r) => alive && setReads((m) => new Map(m).set(pageNo, r))).catch(() => {})
       const el = stage.current!
       setZoom(Math.min(el.clientWidth / vp.width, el.clientHeight / vp.height) * 0.98)
       pendingScroll.current = { x: 0, y: 0 }
@@ -186,6 +219,8 @@ export default function Viewer({ print, job, me, onBack }: {
     const panning = tool === 'pan' || e.button === 1 || (e.pointerType === 'mouse' && e.button === 2)
     if (panning) { panLast.current = { x: e.clientX, y: e.clientY }; if (tool === 'pan') setSelected(null); return }
     const p = toPdf(e)
+    if (tool === 'teach') { setTeachBox({ a: p, b: p }); return }
+    if (tool === 'pole' || tool === 'terminal' || tool === 'run') return // placed on pointer up
     const base = { page: pageNo, color }
     if (tool === 'pen') setDraft({ ...base, kind: 'pen', data: { points: [p] } })
     else if (tool === 'text') { /* placed on pointer up */ }
@@ -207,6 +242,7 @@ export default function Viewer({ print, job, me, onBack }: {
       panLast.current = { x: e.clientX, y: e.clientY }
       return
     }
+    if (teachBox) { setTeachBox({ ...teachBox, b: toPdf(e) }); return }
     if (!draft) return
     const p = toPdf(e)
     if (draft.kind === 'pen') {
@@ -224,6 +260,9 @@ export default function Viewer({ print, job, me, onBack }: {
     if (wasPinch) return
     panLast.current = null
     if (tool === 'text' && e.type === 'pointerup') { setTextAt(toPdf(e)); setTextVal(''); return }
+    if ((tool === 'pole' || tool === 'terminal') && e.type === 'pointerup') { addPin(toPdf(e), tool); return }
+    if (tool === 'run' && e.type === 'pointerup') { addRunPoint(toPdf(e)); return }
+    if (tool === 'teach' && teachBox) { finishTeach(teachBox); setTeachBox(null); return }
     if (!draft) return
     const d = draft.data as any
     const tiny = draft.kind === 'pen' ? d.points.length < 2 : Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) * zoom < 6
@@ -250,6 +289,112 @@ export default function Viewer({ print, job, me, onBack }: {
     setSelected(null)
   }
 
+  /* ---------------- Footage: pins, runs, teaching ---------------- */
+
+  const pageLocs = useMemo(() => locs.rows.filter((l) => l.page === pageNo), [locs.rows, pageNo])
+  const pageRuns = useMemo(() => runs.rows.filter((r) => r.page === pageNo), [runs.rows, pageNo])
+  const doneLocs = useMemo(() => new Set(entries.rows.map((e) => e.location_id)), [entries.rows])
+  const printSizes = useMemo(() => [...new Set([...reads.values()].flatMap((r) => r.cableSizes))], [reads])
+  const names = useMemo(() => locNames(locs.rows), [locs.rows])
+  const snapR = 22 / zoom
+
+  function addPin(p: Pt, kind: LocKind) {
+    const near = nearest(pageLocs, p[0], p[1], snapR)
+    if (near) { setOpenLoc(near.id); return }
+    const label = kind === 'pole' ? nearest(reads.get(pageNo)?.poleLabels ?? [], p[0], p[1], 30)?.text ?? null : null
+    const loc: Loc = { id: crypto.randomUUID(), print_id: print.id, page: pageNo, kind, label, x: p[0], y: p[1], source: 'manual', symbol_id: null }
+    locs.save(loc)
+    setOpenLoc(loc.id)
+  }
+
+  function addRunPoint(p: Pt) {
+    const near = nearest(pageLocs, p[0], p[1], snapR)
+    const pt: RunPoint = near ? { x: near.x, y: near.y, loc: near.id } : { x: p[0], y: p[1] }
+    setRunDraft((d) => [...(d ?? []), pt])
+  }
+
+  function finishRun() {
+    if (!runDraft || runDraft.length < 2) return
+    const spans = spanFeet(runDraft, reads.get(pageNo)?.footages ?? [])
+    const planned = spans.reduce<number>((t, s) => t + (s ?? 0), 0)
+    const last = [...runs.rows].reverse().find((r) => r.page === pageNo)?.cable_size
+    setEditRun({ isNew: true, run: { id: crypto.randomUUID(), print_id: print.id, page: pageNo, cable_size: last ?? printSizes[0] ?? '144F', label: null, points: runDraft, spans, planned_ft: planned || null } })
+    setRunDraft(null)
+  }
+
+  async function pageInk(n: number) {
+    if (inkCache.current?.page === n) return inkCache.current.bmp
+    const bmp = await renderInk(await doc!.getPage(n), SYMBOL_SCALE)
+    inkCache.current = { page: n, bmp }
+    return bmp
+  }
+
+  async function finishTeach(box: { a: Pt; b: Pt }) {
+    if (Math.abs(box.b[0] - box.a[0]) * zoom < 8 || Math.abs(box.b[1] - box.a[1]) * zoom < 8) return
+    const bmp = await pageInk(pageNo)
+    const S = SYMBOL_SCALE
+    const tpl = makeTemplate(bmp, Math.min(box.a[0], box.b[0]) * S, Math.min(box.a[1], box.b[1]) * S, Math.max(box.a[0], box.b[0]) * S, Math.max(box.a[1], box.b[1]) * S)
+    if (!tpl) { alert('No symbol found in that box. Zoom in and drag a snug box around one symbol, with a little white space around it.'); return }
+    setTeachTpl({ tpl, preview: templatePreview(tpl) })
+  }
+
+  function saveSymbol(name: string, kind: LocKind) {
+    if (!teachTpl) return
+    const sym: Symbol = { id: crypto.randomUUID(), crew_id: job.crew_id, name, kind, w: teachTpl.tpl.w, h: teachTpl.tpl.h, scale: SYMBOL_SCALE, mask: teachTpl.tpl.mask, preview: teachTpl.preview }
+    symbols.save(sym)
+    setTeachTpl(null); setTool('pan'); setPanel('read')
+    findAll([...symbols.rows, sym])
+  }
+
+  async function readAllText() {
+    if (!doc) return
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (reads.has(i)) continue
+      const r = await readPage(await doc.getPage(i))
+      setReads((m) => new Map(m).set(i, r))
+    }
+  }
+
+  async function findAll(syms: Symbol[] = symbols.rows) {
+    if (!doc || find.busy || !syms.length) return
+    setFind({ busy: true, progress: 'Starting…', result: null })
+    const placed: Loc[] = []
+    const counts: Record<string, number> = {}
+    const skipped: string[] = []
+    try {
+      for (let i = 1; i <= doc.numPages; i++) {
+        setFind((f) => ({ ...f, progress: `Looking at page ${i} of ${doc.numPages}…` }))
+        await new Promise((r) => setTimeout(r, 30))
+        const pg = await doc.getPage(i)
+        const read = reads.get(i) ?? await readPage(pg)
+        setReads((m) => new Map(m).set(i, read))
+        const bmp = await pageInk(i)
+        const have = [...locs.rows.filter((l) => l.page === i), ...placed.filter((l) => l.page === i)]
+        for (const sym of syms) {
+          const ms = findSymbol(bmp, { w: sym.w, h: sym.h, mask: sym.mask })
+          if (ms.length > 250) { skipped.push(`${sym.name} (page ${i})`); continue }
+          for (const m of ms) {
+            const x = m.x / SYMBOL_SCALE, y = m.y / SYMBOL_SCALE
+            if (nearest(have, x, y, Math.max(sym.w, sym.h) / SYMBOL_SCALE * 0.6)) continue
+            if (onText(read.texts, x, y)) continue
+            const label = sym.kind === 'pole' ? nearest(read.poleLabels, x, y, 30)?.text ?? null : null
+            const loc: Loc = { id: crypto.randomUUID(), print_id: print.id, page: i, kind: sym.kind, label, x, y, source: 'found', symbol_id: sym.id }
+            placed.push(loc); have.push(loc)
+            counts[sym.kind] = (counts[sym.kind] ?? 0) + 1
+          }
+        }
+      }
+      inkCache.current = null
+      if (placed.length) locs.save(placed)
+      const parts = Object.entries(counts).map(([k, n]) => `${n} ${KIND_NAME[k as LocKind].toLowerCase()}${n === 1 ? '' : 's'}`)
+      setFind({ busy: false, progress: null, result:
+        (placed.length ? `Placed ${placed.length} new pins: ${parts.join(', ')}. Tap a pin to enter footage; remove any that are wrong.` : 'No new pins. Every match already has a pin.')
+        + (skipped.length ? ` Skipped ${skipped.join(', ')}: too many matches, so that symbol is too plain. Teach it again with a snugger box.` : '') })
+    } catch (e) {
+      setFind({ busy: false, progress: null, result: `Stopped: ${(e as Error).message}` })
+    }
+  }
+
   const onPage = redlines.filter((r) => r.page === pageNo)
   const pages = doc?.numPages ?? print.page_count ?? 1
   const fit = () => size && stage.current && (setZoom(Math.min(stage.current.clientWidth / size.w, stage.current.clientHeight / size.h) * 0.98), (pendingScroll.current = { x: 0, y: 0 }))
@@ -260,6 +405,10 @@ export default function Viewer({ print, job, me, onBack }: {
       <div className="vbar">
         <button onClick={onBack} aria-label="Back">‹ Jobs</button>
         <div className="vtitle"><b>{job.name}</b> <span className="muted">{print.file_name}</span></div>
+        <div className="seg" role="tablist">
+          <button className={mode === 'markup' ? 'on' : ''} onClick={() => { setMode('markup'); setTool('pan'); setRunDraft(null) }}>Redline</button>
+          <button className={mode === 'footage' ? 'on' : ''} onClick={() => { setMode('footage'); setTool('pan'); setSelected(null) }}>Footage</button>
+        </div>
         <div className="pager">
           <button disabled={pageNo <= 1} onClick={() => setPageNo(pageNo - 1)} aria-label="Previous page">◀</button>
           <span>{pageNo} / {pages}</span>
@@ -287,9 +436,59 @@ export default function Viewer({ print, job, me, onBack }: {
             <svg viewBox={`0 0 ${size.w} ${size.h}`} className="overlay">
               {onPage.map((r) => (
                 <Shape key={r.id} r={r} selected={r.id === selected}
-                  onSelect={tool === 'pan' ? () => setSelected(r.id) : undefined} />
+                  onSelect={tool === 'pan' && mode === 'markup' ? () => setSelected(r.id) : undefined} />
               ))}
               {draft && <Shape r={{ ...draft, id: 'draft', print_id: print.id }} />}
+              {mode === 'footage' && (() => {
+                const pr = clamp(9 / zoom, 3, 12), sw = clamp(2 / zoom, 0.8, 3), fs = clamp(11 / zoom, 6, 16)
+                const tappable = tool === 'pan' || tool === 'pole' || tool === 'terminal'
+                return (
+                  <g>
+                    {pageRuns.map((r) => {
+                      const c = sizeColor(r.cable_size, printSizes)
+                      const pts = r.points.map((p) => `${p.x},${p.y}`).join(' ')
+                      let li = 0, ll = -1
+                      r.points.slice(1).forEach((p, i) => { const L = Math.hypot(p.x - r.points[i].x, p.y - r.points[i].y); if (L > ll) { ll = L; li = i } })
+                      const a = r.points[li], b = r.points[li + 1]
+                      return (
+                        <g key={r.id}>
+                          <polyline points={pts} fill="none" stroke={c} strokeWidth={sw * 3} strokeOpacity={0.45} strokeLinejoin="round" strokeLinecap="round" />
+                          {tool === 'pan' && <polyline points={pts} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16 / zoom} style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                            onPointerDown={(e) => { e.stopPropagation(); setEditRun({ run: r, isNew: false }) }} />}
+                          <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - pr} fill={c} fontSize={fs} fontWeight="bold" textAnchor="middle" stroke="#fff" strokeWidth={fs / 5} paintOrder="stroke">
+                            {r.cable_size}{r.planned_ft ? ` · ${r.planned_ft}'` : ''}
+                          </text>
+                        </g>
+                      )
+                    })}
+                    {runDraft && (
+                      <g>
+                        <polyline points={runDraft.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#0050e0" strokeWidth={sw * 2} strokeDasharray={`${6 / zoom} ${4 / zoom}`} />
+                        {runDraft.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r={pr * 0.6} fill="#0050e0" />)}
+                      </g>
+                    )}
+                    {pageLocs.map((l) => {
+                      const done = doneLocs.has(l.id)
+                      const fill = done ? '#00a000' : '#ff8c00', c = { fill, fillOpacity: 0.35, stroke: fill, strokeWidth: sw * 1.5 }
+                      return (
+                        <g key={l.id} style={{ cursor: tappable ? 'pointer' : undefined }}
+                          onPointerDown={tappable ? (e) => { e.stopPropagation(); setOpenLoc(l.id) } : undefined}>
+                          {l.kind === 'terminal' ? <rect x={l.x - pr} y={l.y - pr * 0.75} width={pr * 2} height={pr * 1.5} {...c} />
+                            : l.kind === 'splice' ? <polygon points={`${l.x},${l.y - pr} ${l.x + pr},${l.y} ${l.x},${l.y + pr} ${l.x - pr},${l.y}`} {...c} />
+                            : <circle cx={l.x} cy={l.y} r={pr} {...c} />}
+                          {tappable && <circle cx={l.x} cy={l.y} r={Math.max(pr, 18 / zoom)} fill="#000" fillOpacity={0} />}
+                          {zoom > 1.4 && <text x={l.x + pr * 1.3} y={l.y - pr * 0.9} fontSize={fs * 0.85} fill={fill} fontWeight="bold" stroke="#fff" strokeWidth={fs / 5} paintOrder="stroke">{names.get(l.id)}</text>}
+                        </g>
+                      )
+                    })}
+                    {teachBox && (
+                      <rect x={Math.min(teachBox.a[0], teachBox.b[0])} y={Math.min(teachBox.a[1], teachBox.b[1])}
+                        width={Math.abs(teachBox.b[0] - teachBox.a[0])} height={Math.abs(teachBox.b[1] - teachBox.a[1])}
+                        fill="#0050e0" fillOpacity={0.1} stroke="#0050e0" strokeWidth={sw} strokeDasharray={`${4 / zoom} ${3 / zoom}`} />
+                    )}
+                  </g>
+                )
+              })()}
             </svg>
             {textAt && (
               <form className="textbox" style={{ left: textAt[0] * zoom, top: textAt[1] * zoom - 20 }}
@@ -304,6 +503,26 @@ export default function Viewer({ print, job, me, onBack }: {
         )}
       </div>
 
+      {mode === 'footage' ? (
+      <div className="tools">
+        {FOOTAGE_TOOLS.map((t) => (
+          <button key={t.id} className={tool === t.id ? 'tool on' : 'tool'} onClick={() => { setTool(t.id); if (t.id !== 'run') setRunDraft(null) }} title={t.label} aria-label={t.label}>
+            <span>{t.icon}</span><small>{t.label.split(' ')[0]}</small>
+          </button>
+        ))}
+        <span className="sep" />
+        {tool === 'run' && (runDraft?.length ? (
+          <>
+            <button className="tool on" onClick={finishRun} disabled={runDraft.length < 2}><span>✓</span><small>Finish ({runDraft.length})</small></button>
+            <button className="tool" onClick={() => setRunDraft(runDraft.length > 1 ? runDraft.slice(0, -1) : null)}><span>↶</span><small>Back</small></button>
+          </>
+        ) : <span className="hint">Tap each pole along the cable, then Finish</span>)}
+        {tool === 'teach' && <span className="hint">Drag a box around one symbol</span>}
+        {(tool === 'pole' || tool === 'terminal') && <span className="hint">Tap the print to add a pin</span>}
+        <button className="tool" onClick={() => { setPanel('read'); readAllText() }}><span>🔎</span><small>Read print</small></button>
+        <button className="tool" onClick={() => setPanel('report')}><span>📊</span><small>Report</small></button>
+      </div>
+      ) : (
       <div className="tools">
         {TOOLS.map((t) => (
           <button key={t.id} className={tool === t.id ? 'tool on' : 'tool'} onClick={() => { setTool(t.id); setSelected(null) }} title={t.label} aria-label={t.label}>
@@ -318,6 +537,29 @@ export default function Viewer({ print, job, me, onBack }: {
         <button className="tool" onClick={undo} disabled={!mine.length} title="Undo my last markup"><span>↶</span><small>Undo</small></button>
         {selected && <button className="tool danger" onClick={deleteSelected}><span>🗑</span><small>Delete</small></button>}
       </div>
+      )}
+
+      {openLoc && (() => {
+        const l = locs.rows.find((x) => x.id === openLoc)
+        if (!l) return null
+        return (
+          <PinDialog key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
+            names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} sizes={printSizes} me={me} crewName={crewName}
+            onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
+            onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
+        )
+      })()}
+      {editRun && (
+        <RunDialog key={editRun.run.id} run={editRun.run} isNew={editRun.isNew} sizes={printSizes}
+          onSave={(r) => runs.save(r)} onDelete={() => { if (!editRun.isNew) runs.remove(editRun.run) }} onClose={() => setEditRun(null)} />
+      )}
+      {teachTpl && <TeachDialog preview={teachTpl.preview} onSave={saveSymbol} onClose={() => setTeachTpl(null)} />}
+      {panel === 'read' && (
+        <ReadPanel symbols={symbols.rows} reads={reads} pages={pages} busy={find.busy} progress={find.progress} result={find.result}
+          onFind={() => findAll()} onDeleteSymbol={(sy) => symbols.remove(sy)} onTeach={() => { setPanel(null); setTool('teach') }}
+          onClose={() => { setPanel(null); setFind((f) => ({ ...f, result: null })) }} />
+      )}
+      {panel === 'report' && <Report job={job} onClose={() => setPanel(null)} />}
     </div>
   )
 }

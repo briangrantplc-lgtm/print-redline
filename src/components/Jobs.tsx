@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
 import type { Crew, Job, Print } from '../lib/types'
+import Report from './Report'
 
 export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (p: Print, j: Job) => void }) {
   const [jobs, setJobs] = useState<Job[]>([])
@@ -10,6 +11,7 @@ export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (
   const [num, setNum] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [report, setReport] = useState<Job | null>(null)
 
   async function load() {
     const { data: js, error } = await supabase.from('jobs').select('*').eq('crew_id', crew.id).order('created_at', { ascending: false })
@@ -62,6 +64,7 @@ export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (
         <div key={j.id} className="card job">
           <div className="jobhead">
             <b>{j.name}</b>{j.job_number && <span className="muted"> #{j.job_number}</span>}
+            <button onClick={() => setReport(j)}>📊 Footage report</button>
             <label className="upload">
               {busy === j.id ? 'Uploading…' : 'Upload print (PDF)'}
               <input type="file" accept="application/pdf" hidden disabled={busy === j.id}
@@ -76,6 +79,7 @@ export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (
           </ul>
         </div>
       ))}
+      {report && <Report job={report} onClose={() => setReport(null)} />}
     </div>
   )
 }

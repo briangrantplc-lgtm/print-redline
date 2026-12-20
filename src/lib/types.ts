@@ -2,7 +2,8 @@ export type Crew = { id: string; name: string; invite_code: string }
 export type Job = { id: string; crew_id: string; name: string; job_number: string | null; created_at: string }
 export type Print = { id: string; job_id: string; file_name: string; storage_path: string; page_count: number | null }
 
-export type Tool = 'pan' | 'pen' | 'line' | 'arrow' | 'cloud' | 'strike' | 'text'
+export type MarkKind = 'pen' | 'line' | 'arrow' | 'cloud' | 'strike' | 'text'
+export type Tool = 'pan' | MarkKind | 'pole' | 'terminal' | 'run' | 'teach'
 export type Pt = [number, number]
 
 export type RedlineData =
@@ -14,11 +15,40 @@ export type Redline = {
   id: string
   print_id: string
   page: number
-  kind: Exclude<Tool, 'pan'>
+  kind: MarkKind
   color: string
   data: RedlineData
   author?: string
   author_name?: string | null
   created_at?: string
+  deleted?: boolean
+}
+
+export type LocKind = 'pole' | 'terminal' | 'splice' | 'other'
+
+export type Symbol = {
+  id: string; crew_id: string; name: string; kind: LocKind
+  w: number; h: number; scale: number; mask: string; preview: string | null
+  deleted?: boolean
+}
+
+export type Loc = {
+  id: string; print_id: string; page: number; kind: LocKind; label: string | null
+  x: number; y: number; source: 'manual' | 'found'; symbol_id: string | null
+  deleted?: boolean
+}
+
+export type RunPoint = { x: number; y: number; loc?: string }
+export type Run = {
+  id: string; print_id: string; page: number; cable_size: string; label: string | null
+  points: RunPoint[]; spans: (number | null)[]; planned_ft: number | null
+  deleted?: boolean
+}
+
+export type Entry = {
+  id: string; print_id: string; location_id: string | null; run_id: string | null; page: number
+  work_date: string; crew_name: string | null; cable_size: string | null
+  footage: number | null; coil: number | null; notes: string | null
+  author?: string; author_name?: string | null; created_at?: string
   deleted?: boolean
 }

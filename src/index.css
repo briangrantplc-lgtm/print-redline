@@ -1,7 +1,7 @@
 :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #1a1a1a; background: #f3f3f3; --red: #c00000; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { border: 1px solid #ccc; background: #fff; border-radius: 8px; padding: 8px 12px; min-height: 40px; cursor: pointer; color: inherit; }
 button:disabled { opacity: .4; cursor: default; }
 button.primary { background: var(--red); border-color: var(--red); color: #fff; }
@@ -50,3 +50,53 @@ input { border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; min-heig
 .swatch { width: 36px; min-width: 36px; height: 36px; min-height: 36px; border-radius: 50%; padding: 0; border: 3px solid #fff; box-shadow: 0 0 0 1px #aaa; }
 .swatch.on { box-shadow: 0 0 0 3px #222; }
 .sep { width: 1px; align-self: stretch; background: #ddd; margin: 0 2px; }
+
+/* Footage mode */
+select { border: 1px solid #ccc; border-radius: 8px; padding: 8px 10px; min-height: 40px; width: 100%; background: #fff; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #444; }
+.small { font-size: 13px; }
+button.small { min-height: 32px; padding: 4px 8px; }
+button.danger { border-color: var(--red); color: var(--red); }
+.seg { display: flex; border: 1px solid #ccc; border-radius: 8px; overflow: hidden; }
+.seg button { border: none; border-radius: 0; min-height: 34px; padding: 4px 12px; }
+.seg button.on { background: var(--red); color: #fff; }
+.hint { font-size: 13px; color: #555; white-space: nowrap; padding: 0 4px; }
+.modal { position: fixed; inset: 0; background: #0006; display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+@media (min-width: 700px) { .modal { align-items: center; } }
+.sheetcard { background: #fff; width: 100%; max-width: 480px; max-height: 92vh; overflow: auto; border-radius: 14px 14px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.sheetcard.wide { max-width: 760px; }
+@media (min-width: 700px) { .sheetcard { border-radius: 14px; } }
+.sheetcard section { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #eee; padding-top: 8px; }
+.sheetcard p { margin: 0; }
+.mhead { display: flex; align-items: center; gap: 8px; }
+.mhead b { font-size: 17px; }
+.mhead button { min-height: 34px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.entryrows { display: flex; flex-direction: column; gap: 6px; background: #f7f7f7; border-radius: 10px; padding: 8px; }
+.entryrow { display: flex; align-items: center; gap: 8px; }
+.entryrow .what { flex: 1; display: flex; flex-direction: column; font-size: 14px; min-width: 0; }
+.entryrow .what select { width: auto; min-height: 32px; padding: 2px 6px; }
+.entryrow input { width: 96px; flex: none; font-size: 18px; text-align: right; }
+.history { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid #eee; padding-top: 8px; font-size: 13px; }
+.hrow { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid #f0f0f0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 36px; padding: 4px 12px; border-radius: 18px; }
+.chip.on { background: var(--red); border-color: var(--red); color: #fff; }
+.chip small { opacity: .7; font-size: 10px; }
+.spans { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; }
+.spans input { text-align: right; padding: 6px 8px; }
+.symprev { height: 32px; image-rendering: pixelated; border: 1px solid #ddd; border-radius: 4px; background: #fff; }
+.symprev.big { height: 90px; align-self: center; }
+.symlist { display: flex; flex-direction: column; gap: 4px; }
+.sym { display: flex; align-items: center; gap: 8px; }
+.sym span { flex: 1; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eee; }
+.tbl th { background: #f5f5f5; }
+.tbl tr.tot td { font-weight: bold; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.stats div { background: #f7f7f7; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; }
+.stats small { color: #666; font-size: 12px; }
+.stats b { font-size: 18px; }
+@media (max-width: 480px) { .stats { grid-template-columns: repeat(2, 1fr); } .grid3 { grid-template-columns: 1fr 1fr; } }
