@@ -1,6 +1,7 @@
-import type { Entry, Loc, Print, Run } from './types'
+import type { Change, Entry, Loc, Print, Run } from './types'
+import { changeNumbers } from './changes'
 
-export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[] }
+export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[] }
 
 const n = (v: number | null | undefined) => Number(v) || 0
 
@@ -118,6 +119,51 @@ export async function buildWorkbook(d: ReportData): Promise<Blob> {
   }
   head(ws4); totalRow(ws4, 'Total', ['F', 'G'])
 
+  if (d.changes?.length) addChangesSheet(wb, d.changes, d.prints)
+
+  const buf = await wb.xlsx.writeBuffer()
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+}
+
+const CHANGE_NAME: Record<string, string> = { footage: 'Footage', pole: 'Pole', splice: 'Splice', terminal: 'Terminal', cable: 'Cable', note: 'Note', other: 'Other' }
+
+/** One row per logged redline change. "#" matches the numbered tags on the redlined PDF (numbered per print). */
+export function addChangesSheet(wb: any, changes: Change[], prints: Print[]) {
+  const names = new Map(prints.map((p) => [p.id, p.file_name]))
+  const ws = wb.addWorksheet('Redline changes')
+  ws.columns = [
+    { header: '#', key: 'num', width: 5 }, { header: 'Print', key: 'print', width: 28 }, { header: 'Page', key: 'page', width: 6 },
+    { header: 'Type', key: 'type', width: 10 }, { header: 'Item', key: 'item', width: 24 }, { header: 'Planned', key: 'planned', width: 14 },
+    { header: 'As-built', key: 'as_built', width: 14 }, { header: 'Comment', key: 'comment', width: 44 },
+    { header: 'Logged by', key: 'by', width: 18 }, { header: 'Date', key: 'date', width: 12 },
+  ]
+  const byPrint = new Map<string, Change[]>()
+  for (const c of changes) byPrint.set(c.print_id, [...(byPrint.get(c.print_id) ?? []), c])
+  for (const [pid, list] of byPrint) {
+    const nums = changeNumbers(list)
+    for (const c of [...list].sort((a, b) => nums.get(a.id)! - nums.get(b.id)!)) {
+      ws.addRow({
+        num: nums.get(c.id), print: names.get(pid) ?? '', page: c.page, type: CHANGE_NAME[c.change_type] ?? c.change_type,
+        item: c.item ?? '', planned: c.planned ?? '', as_built: c.as_built ?? '', comment: c.comment ?? '',
+        by: c.author_name ?? '', date: c.created_at ? new Date(c.created_at).toLocaleDateString('en-CA') : '',
+      })
+    }
+  }
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB00000' } }
+  ws.views = [{ state: 'frozen', ySplit: 1 }]
+  ws.getColumn('as_built').font = { bold: true, color: { argb: 'FFB00000' } }
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  ws.getColumn('comment').alignment = { wrapText: true, vertical: 'top' }
+  ws.autoFilter = { from: 'A1', to: 'J1' }
+}
+
+/** Spreadsheet for one print's change log, from the viewer. */
+export async function buildChangesWorkbook(changes: Change[], print: Print): Promise<Blob> {
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  wb.creator = 'Print Redline'
+  addChangesSheet(wb, changes, [print])
   const buf = await wb.xlsx.writeBuffer()
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }

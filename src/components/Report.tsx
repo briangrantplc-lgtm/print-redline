@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, summarize, type ReportData } from '../lib/report'
-import type { Entry, Job, Loc, Print, Run } from '../lib/types'
+import type { Change, Entry, Job, Loc, Print, Run } from '../lib/types'
 
 /** Footage totals for a whole job, by crew and date and by cable size, with an Excel download. */
 export default function Report({ job, onClose }: { job: Job; onClose: () => void }) {
@@ -18,14 +18,15 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
       if (error) return setErr(error.message)
       const ids = (prints ?? []).map((p) => p.id)
       if (!ids.length) return setData({ prints: [], entries: [], runs: [], locs: [] })
-      const [e, r, l] = await Promise.all([
+      const [e, r, l, c] = await Promise.all([
         supabase.from('entries').select('*').in('print_id', ids).eq('deleted', false),
         supabase.from('runs').select('*').in('print_id', ids).eq('deleted', false),
         supabase.from('locations').select('*').in('print_id', ids),
+        supabase.from('changes').select('*').in('print_id', ids).eq('deleted', false),
       ])
       const bad = e.error ?? r.error ?? l.error
       if (bad) return setErr(bad.message)
-      setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[] })
+      setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[], changes: (c.data ?? []) as Change[] })
     })()
   }, [job.id])
 
