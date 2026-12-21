@@ -125,3 +125,6 @@ button.danger { border-color: var(--red); color: var(--red); }
 .termtype { gap: 18px; }
 .check { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 600; font-size: 1rem; }
 .check input { width: 22px; height: 22px; margin: 0; flex: none; }
+
+.billtpl { align-items: center; }
+.billtpl .upload { flex: none; }
