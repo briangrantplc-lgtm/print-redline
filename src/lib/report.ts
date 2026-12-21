@@ -1,5 +1,6 @@
 import type { Change, Entry, Loc, Print, Run } from './types'
 import { changeNumbers } from './changes'
+import { tailEnd, tailStart } from './callouts'
 
 export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[] }
 
@@ -121,6 +122,22 @@ export async function buildWorkbook(d: ReportData): Promise<Blob> {
     ws4.addRow({ print: prints.get(r.print_id)?.file_name ?? '', page: r.page, label: r.label ?? '', size: r.cable_size, spans: r.spans.length, planned: r.planned_ft, placed })
   }
   head(ws4); totalRow(ws4, 'Total', ['F', 'G'])
+
+  // Terminal tails: length = end tic mark (at the splice) minus starting tic mark (at the terminal).
+  const ws5 = wb.addWorksheet('Terminal tails')
+  ws5.columns = [
+    { header: 'Print', key: 'print', width: 28 }, { header: 'Page', key: 'page', width: 6 }, { header: 'Terminal', key: 'term', width: 12 },
+    { header: 'Ends at splice', key: 'splice', width: 16 }, { header: 'Start tic mark', key: 'start', width: 14 },
+    { header: 'End tic mark', key: 'end', width: 14 }, { header: 'Tail length (ft)', key: 'len', width: 16 },
+  ]
+  for (const t of d.locs.filter((l) => l.kind === 'terminal' && !l.deleted)) {
+    const start = tailStart(d.entries, t.id), end = tailEnd(d.entries, t.id)
+    const sp = t.callout?.ends_at ? locs.get(t.callout.ends_at) : undefined
+    const row = ws5.addRow({ print: prints.get(t.print_id)?.file_name ?? '', page: t.page, term: names.get(t.id) ?? t.label ?? '',
+      splice: sp ? names.get(sp.id) ?? sp.label ?? 'Splice' : '', start, end })
+    if (start != null && end != null) row.getCell('len').value = { formula: `ABS(F${row.number}-E${row.number})`, result: Math.abs(end - start) }
+  }
+  head(ws5); totalRow(ws5, 'Total', ['G'])
 
   if (d.changes?.length) addChangesSheet(wb, d.changes, d.prints)
 

@@ -7,7 +7,8 @@ import type { Callout, Entry, Loc, Offset, Pt } from './types'
  */
 export const CALLOUT = { font: 12, line: 13.8, pad: 2.5, minW: 58, gap: 12, fill: '#ffff80', text: '#000000', leader: '#ff8000', leaderW: 1 }
 
-export type CalloutKey = 'main' | 'coil'
+export type CalloutKey = 'main' | 'coil' | 'tails'
+const KEYS: CalloutKey[] = ['main', 'coil', 'tails']
 export type CalloutBox = {
   key: CalloutKey; lines: string[]
   x0: number; y0: number; x1: number; y1: number
@@ -43,7 +44,7 @@ function latest(entries: Entry[], has: (e: Entry) => boolean) {
 }
 
 /** The text of a pin's callout(s), built from what the crew entered (or typed over by hand). */
-export function calloutText(loc: Loc, entries: Entry[]): Record<CalloutKey, string[]> {
+export function calloutText(loc: Loc, entries: Entry[], allLocs: Loc[] = []): Record<CalloutKey, string[]> {
   const mine = entries.filter((e) => e.location_id === loc.id && !e.deleted)
   const coils = latest(mine, (e) => e.coil_in != null || e.coil_out != null)
   const coilLines = (e: Entry) => [`IN:${fmt(e.coil_in)}`, `OUT:${fmt(e.coil_out)}`]
@@ -64,9 +65,17 @@ export function calloutText(loc: Loc, entries: Entry[]): Record<CalloutKey, stri
     if (coils.length) coil = coilLines(coils[coils.length - 1])
   }
 
+  // At a splice, the end tic mark of every terminal tail that runs back to it, e.g. C1:4174
+  const tails = loc.kind !== 'splice' ? [] : allLocs
+    .filter((t) => t.kind === 'terminal' && !t.deleted && t.callout?.ends_at === loc.id)
+    .map((t) => ({ t, end: tailEnd(entries, t.id) }))
+    .filter((x) => x.end != null)
+    .sort((a, b) => (a.t.label ?? '').localeCompare(b.t.label ?? '', undefined, { numeric: true }))
+    .map(({ t, end }) => `${t.label?.trim() || 'Tail'}:${end}`)
+
   const typed = loc.callout?.text?.trim()
   if (typed) main = typed.split(/\r?\n/).map((s) => s.trimEnd())
-  return { main, coil }
+  return { main, coil, tails }
 }
 
 const boxSize = (lines: string[]) => ({
@@ -74,16 +83,22 @@ const boxSize = (lines: string[]) => ({
   h: lines.length * CALLOUT.line + CALLOUT.pad * 2,
 })
 
-/** Where the boxes go: beside the pin by default, or wherever the crew dragged them. */
-export function defaultOffset(key: CalloutKey, mainLines: string[]): Offset {
-  const first = -(CALLOUT.pad + CALLOUT.line / 2)
-  if (key === 'main' || !mainLines.length) return { dx: CALLOUT.gap, dy: first }
-  return { dx: CALLOUT.gap, dy: first + boxSize(mainLines).h + 4 }
+/** Where the boxes go: beside the pin, stacked one under the other, or wherever the crew dragged them. */
+export function defaultOffset(key: CalloutKey, t: Record<CalloutKey, string[]>): Offset {
+  let dy = -(CALLOUT.pad + CALLOUT.line / 2)
+  for (const k of KEYS) {
+    if (k === key) break
+    if (t[k].length) dy += boxSize(t[k]).h + 4
+  }
+  return { dx: CALLOUT.gap, dy }
 }
 
-export function offsetOf(c: Callout | null | undefined, key: CalloutKey, mainLines: string[]): Offset {
-  const o = key === 'main' ? c : c?.coil
-  return o && Number.isFinite(o.dx) && Number.isFinite(o.dy) ? { dx: o.dx, dy: o.dy } : defaultOffset(key, mainLines)
+const stored = (c: Callout | null | undefined, key: CalloutKey) => (key === 'main' ? c : c?.[key])
+const valid = (o: Offset | null | undefined): o is Offset => !!o && Number.isFinite(o.dx) && Number.isFinite(o.dy)
+
+export function offsetOf(c: Callout | null | undefined, key: CalloutKey, t: Record<CalloutKey, string[]>): Offset {
+  const o = stored(c, key)
+  return valid(o) ? { dx: o.dx, dy: o.dy } : defaultOffset(key, t)
 }
 
 function box(key: CalloutKey, lines: string[], pin: Pt, off: Offset): CalloutBox {
@@ -105,21 +120,20 @@ function box(key: CalloutKey, lines: string[], pin: Pt, off: Offset): CalloutBox
  * Callouts for every pin on a page. Boxes the crew has not dragged yet are nudged down
  * so they don't sit on top of each other.
  */
-export function layoutPage(locs: Loc[], entries: Entry[], drag?: { loc: string; key: CalloutKey; off: Offset } | null) {
+export function layoutPage(locs: Loc[], entries: Entry[], drag?: { loc: string; key: CalloutKey; off: Offset } | null, allLocs: Loc[] = locs) {
   const placed: CalloutBox[] = []
   const out: { loc: Loc; box: CalloutBox }[] = []
   const hits = (b: CalloutBox) => placed.some((o) => b.x0 < o.x1 + 1 && o.x0 < b.x1 + 1 && b.y0 < o.y1 + 1 && o.y0 < b.y1 + 1)
   // Boxes with a fixed spot go first so the automatic ones move around them.
   const fixed = (l: Loc) => (l.callout && Number.isFinite(l.callout.dx) ? 0 : 1)
   for (const l of [...locs].filter((l) => !l.deleted).sort((a, b) => fixed(a) - fixed(b))) {
-    const t = calloutText(l, entries)
-    for (const key of ['main', 'coil'] as CalloutKey[]) {
+    const t = calloutText(l, entries, allLocs)
+    for (const key of KEYS) {
       if (!t[key].length) continue
-      const stored = key === 'main' ? l.callout : l.callout?.coil
       const dragging = drag?.loc === l.id && drag.key === key
-      let off = dragging ? drag.off : offsetOf(l.callout, key, t.main)
+      let off = dragging ? drag.off : offsetOf(l.callout, key, t)
       let b = box(key, t[key], [l.x, l.y], off)
-      if (!dragging && !(stored && Number.isFinite(stored.dx))) {
+      if (!dragging && !valid(stored(l.callout, key))) {
         for (let k = 0; k < 12 && hits(b); k++) {
           off = { dx: off.dx, dy: off.dy + (b.y1 - b.y0) + 2 }
           b = box(key, t[key], [l.x, l.y], off)
@@ -135,4 +149,16 @@ export function layoutPage(locs: Loc[], entries: Entry[], drag?: { loc: string; 
 export function lastReading(entries: Entry[], locId: string, runId: string | null): number | null {
   const l = latest(entries.filter((e) => e.location_id === locId && !e.deleted && (!runId || e.run_id === runId)), (e) => e.reading != null)
   return l.length ? l[l.length - 1].reading! : null
+}
+
+/** Start tic mark of a terminal's tail (entered at the terminal). */
+export function tailStart(entries: Entry[], termId: string): number | null {
+  const l = latest(entries.filter((e) => e.location_id === termId && !e.deleted), (e) => e.reading != null)
+  return l.length ? l[l.length - 1].reading! : null
+}
+
+/** End tic mark of a terminal's tail (entered at the splice it ends at). */
+export function tailEnd(entries: Entry[], termId: string): number | null {
+  const l = latest(entries.filter((e) => e.location_id === termId && !e.deleted), (e) => e.reading_out != null)
+  return l.length ? l[l.length - 1].reading_out! : null
 }

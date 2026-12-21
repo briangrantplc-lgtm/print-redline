@@ -8,14 +8,15 @@ import { SYMBOL_SCALE, findSymbol, makeTemplate, nearest, onText, readPage, rend
 import type { Change, Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
 import Shape from './Shape'
 import { bbox } from '../lib/shapes'
-import PinDialog, { KIND_NAME } from './PinDialog'
+import PinDialog, { KIND_NAME, type TermInfo } from './PinDialog'
 import { ReadPanel, RunDialog, TeachDialog, sizeColor } from './FootageDialogs'
 import Report from './Report'
 import { buildChangesWorkbook, locNames } from '../lib/report'
 import { changeNumbers, guessType, nearbyText } from '../lib/changes'
 import { buildRedlinedPdf } from '../lib/exportPdf'
-import { CALLOUT, layoutPage, offsetOf, lastReading, type CalloutBox, type CalloutKey } from '../lib/callouts'
-import type { Offset } from '../lib/types'
+import { CALLOUT, layoutPage, lastReading, tailEnd, tailStart, type CalloutBox, type CalloutKey } from '../lib/callouts'
+import type { Callout, Offset } from '../lib/types'
+import TerminalDialog from './TerminalDialog'
 import ChangeDialog from './ChangeDialog'
 import ChangesPanel from './ChangesPanel'
 
@@ -32,6 +33,7 @@ const FOOTAGE_TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: 'pan', label: 'Move / open pin', icon: '✋' },
   { id: 'pole', label: 'Pole pin', icon: '◯' },
   { id: 'terminal', label: 'Terminal pin', icon: '▢' },
+  { id: 'splice', label: 'Splice pin', icon: '◇' },
   { id: 'run', label: 'Cable run', icon: '〰' },
   { id: 'teach', label: 'Teach symbol', icon: '🎯' },
 ]
@@ -235,7 +237,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     if (panning) { panLast.current = { x: e.clientX, y: e.clientY }; if (tool === 'pan') setSelected(null); return }
     const p = toPdf(e)
     if (tool === 'teach') { setTeachBox({ a: p, b: p }); return }
-    if (tool === 'pole' || tool === 'terminal' || tool === 'run') return // placed on pointer up
+    if (tool === 'pole' || tool === 'terminal' || tool === 'splice' || tool === 'run') return // placed on pointer up
     const base = { page: pageNo, color }
     if (tool === 'pen') setDraft({ ...base, kind: 'pen', data: { points: [p] } })
     else if (tool === 'text') { /* placed on pointer up */ }
@@ -275,7 +277,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     if (wasPinch) return
     panLast.current = null
     if (tool === 'text' && e.type === 'pointerup') { setTextAt(toPdf(e)); setTextVal(''); return }
-    if ((tool === 'pole' || tool === 'terminal') && e.type === 'pointerup') { addPin(toPdf(e), tool); return }
+    if ((tool === 'pole' || tool === 'terminal' || tool === 'splice') && e.type === 'pointerup') { addPin(toPdf(e), tool); return }
     if (tool === 'run' && e.type === 'pointerup') { addRunPoint(toPdf(e)); return }
     if (tool === 'teach' && teachBox) { finishTeach(teachBox); setTeachBox(null); return }
     if (!draft) return
@@ -352,7 +354,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const doneLocs = useMemo(() => new Set(entries.rows.map((e) => e.location_id)), [entries.rows])
   const printSizes = useMemo(() => [...new Set([...reads.values()].flatMap((r) => r.cableSizes))], [reads])
   const names = useMemo(() => locNames(locs.rows), [locs.rows])
-  const pageCallouts = useMemo(() => layoutPage(pageLocs, entries.rows, drag), [pageLocs, entries.rows, drag])
+  const pageCallouts = useMemo(() => layoutPage(pageLocs, entries.rows, drag, locs.rows), [pageLocs, entries.rows, drag])
   const snapR = 22 / zoom
 
   /* Drag a callout box to tidy the redline; a tap without moving opens the pin. */
@@ -375,12 +377,12 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     const l = locs.rows.find((x) => x.id === drag.loc)
     if (l && drag.moved) {
       const off = { dx: Math.round(drag.off.dx * 10) / 10, dy: Math.round(drag.off.dy * 10) / 10 }
-      // Pin down where the other box of this pin is showing now, so it stays put.
-      const main = pageCallouts.find((c) => c.loc.id === l.id && c.box.key === 'main')?.box
-      const coil = pageCallouts.find((c) => c.loc.id === l.id && c.box.key === 'coil')?.box
-      const c = { ...(l.callout ?? {}), ...(main ? { dx: main.x0 - l.x, dy: main.y0 - l.y } : offsetOf(l.callout, 'main', [])),
-        ...(coil && !l.callout?.coil ? { coil: { dx: coil.x0 - l.x, dy: coil.y0 - l.y } } : {}) }
-      locs.save({ ...l, callout: drag.key === 'main' ? { ...c, ...off } : { ...c, coil: off } })
+      // Pin down where this pin's other boxes are showing now, so they stay put.
+      const c: Callout = { dx: NaN, dy: NaN, ...(l.callout ?? {}) }
+      const put = (key: CalloutKey, o: Offset) => { if (key === 'main') { c.dx = o.dx; c.dy = o.dy } else c[key] = o }
+      for (const { loc: x, box: b } of pageCallouts) if (x.id === l.id) put(b.key, { dx: b.x0 - l.x, dy: b.y0 - l.y })
+      put(drag.key, off)
+      locs.save({ ...l, callout: c })
     } else if (l && e.type === 'pointerup') setOpenLoc(l.id)
     setDrag(null)
   }
@@ -552,7 +554,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
               })}
               {mode === 'footage' && (() => {
                 const pr = clamp(9 / zoom, 3, 12), sw = clamp(2 / zoom, 0.8, 3), fs = clamp(11 / zoom, 6, 16)
-                const tappable = tool === 'pan' || tool === 'pole' || tool === 'terminal'
+                const tappable = tool === 'pan' || tool === 'pole' || tool === 'terminal' || tool === 'splice'
                 return (
                   <g>
                     {pageRuns.map((r) => {
@@ -629,7 +631,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
           </>
         ) : <span className="hint">Tap each pole along the cable, then Finish</span>)}
         {tool === 'teach' && <span className="hint">Drag a box around one symbol</span>}
-        {(tool === 'pole' || tool === 'terminal') && <span className="hint">Tap the print to add a pin</span>}
+        {(tool === 'pole' || tool === 'terminal' || tool === 'splice') && <span className="hint">Tap the print to add a pin</span>}
         <button className="tool" onClick={() => { setPanel('read'); readAllText() }}><span>🔎</span><small>Read print</small></button>
         <button className="tool" onClick={() => setPanel('report')}><span>📊</span><small>Report</small></button>
       </div>
@@ -660,8 +662,19 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
       {openLoc && (() => {
         const l = locs.rows.find((x) => x.id === openLoc)
         if (!l) return null
+        const terms: TermInfo[] = locs.rows.filter((t) => t.kind === 'terminal' && !t.deleted)
+          .map((t) => ({ loc: t, name: names.get(t.id) ?? t.label ?? 'Terminal', start: tailStart(entries.rows, t.id), end: tailEnd(entries.rows, t.id) }))
+        if (l.kind === 'terminal') {
+          const me_ = terms.find((t) => t.loc.id === l.id)
+          return (
+            <TerminalDialog key={l.id} loc={l} name={names.get(l.id) ?? ''} entries={entries.rows.filter((e) => e.location_id === l.id)}
+              splices={locs.rows.filter((x) => x.kind === 'splice' && !x.deleted)} names={names} start={me_?.start ?? null} end={me_?.end ?? null}
+              me={me} crewName={crewName} onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
+              onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
+          )
+        }
         return (
-          <PinDialog key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
+          <PinDialog terminals={terms} key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
             names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} readingAt={(id, run) => lastReading(entries.rows, id, run)} sizes={printSizes} me={me} crewName={crewName}
             onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
             onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
