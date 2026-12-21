@@ -39,7 +39,7 @@ const count = (size: string | null) => {
 function latest(entries: Entry[], has: (e: Entry) => boolean) {
   const sorted = [...entries].filter(has).sort((a, b) => (a.work_date + (a.created_at ?? '')).localeCompare(b.work_date + (b.created_at ?? '')))
   const m = new Map<string, Entry>()
-  for (const e of sorted) { const k = e.run_id ?? e.cable_size ?? ''; m.delete(k); m.set(k, e) }
+  for (const e of sorted) { const k = e.cable_key ?? e.run_id ?? e.cable_size ?? ''; m.delete(k); m.set(k, e) }
   return [...m.values()]
 }
 

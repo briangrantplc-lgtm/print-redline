@@ -61,6 +61,7 @@ export type Entry = {
   footage: number | null; coil: number | null; notes: string | null
   reading?: number | null; reading_out?: number | null   // sequential marks (splice: P. and T.)
   coil_in?: number | null; coil_out?: number | null       // slack coil IN / OUT marks
+  cable_key?: string | null  // which cable at a splice, when several share a size
   author?: string; author_name?: string | null; created_at?: string
   deleted?: boolean
 }
