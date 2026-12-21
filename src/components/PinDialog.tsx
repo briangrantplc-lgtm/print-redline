@@ -9,6 +9,8 @@ export function rememberedCrew(fallback: string) {
 }
 
 /** A terminal on the print, with its tail's start and end tic marks so far. */
+const CABLE_SIZES = ['12F', '24F', '48F', '96F', '144F', '288F', '432F']
+
 export type TermInfo = { loc: Loc; name: string; start: number | null; end: number | null }
 
 type Row = { key: string; run: Run | null; size: string; planned: number | null; to: string | null; toId: string | null; ft: string; rd: string; rdOut: string }
@@ -83,7 +85,9 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
       onSaveLoc({ ...loc, label: label.trim() || null, kind, callout: loc.callout || typed ? { ...(loc.callout ?? { dx: NaN, dy: NaN }), text: typed } : loc.callout })
     if (bad) { setMsg('Footage and tic marks must be numbers.'); return }
     const tailEntries = saveTails()
-    const filled = rows.filter((r) => num(r.ft) !== null || num(r.rd) !== null || num(r.rdOut) !== null)
+    const filled = rows.filter((r) => num(r.ft) !== null || num(r.rd) !== null || num(r.rdOut) !== null
+      // At a splice, a cable added or changed is worth saving even before its marks are known.
+      || (kind === 'splice' && (r.key.startsWith('add') || (r.run != null && r.size !== r.run.cable_size))))
     const c = num(coil) ?? autoCoil()
     if (!filled.length && c === null && num(coilIn) === null && num(coilOut) === null && !notes.trim()) {
       if (tailEntries.length) { localStorage.setItem('crew-name', crew.trim()); onSaveEntries(tailEntries) }
@@ -183,12 +187,14 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
           {rows.map((r) => (
             <div key={r.key} className="entryrow">
               <div className="what">
-                {r.run ? <b>{r.size}</b> : (
+                {r.run && !isSplice ? <b>{r.size}</b> : (
                   <select value={r.size} onChange={(e) => setRow(r.key, { size: e.target.value })} aria-label="Cable size">
-                    {[...new Set([r.size, ...sizes, 'Tail'])].filter(Boolean).map((s) => <option key={s}>{s}</option>)}
+                    {[...new Set([r.size, ...sizes, ...CABLE_SIZES, 'Tail'])].filter(Boolean).map((s) => <option key={s}>{s}</option>)}
                   </select>
                 )}
                 <span className="muted">
+                  {isSplice && r.run && r.size !== r.run.cable_size && <>changed from {r.run.cable_size} · </>}
+                  {isSplice && !r.run && r.key.startsWith('add') && 'added cable · '}
                   {r.run ? `span${r.to ? ` to ${r.to}` : ''}` : isTerm ? 'tail footage' : 'footage placed'}
                   {r.planned != null && <> · planned <b>{r.planned}'</b></>}
                 </span>
@@ -207,8 +213,15 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
                 <button type="button" className="small" onClick={() => setRow(r.key, { ft: String(r.planned) })}>= plan</button>
               )}
               {autoFt(r) != null && !r.ft && <span className="muted small">{autoFt(r)}' from {r.to} mark {other(r)}</span>}
+              {r.key.startsWith('add') && <button type="button" className="small" aria-label="Remove this cable"
+                onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>✕</button>}
             </div>
           ))}
+          {isSplice && (
+            <button type="button" className="small" onClick={() => setRows((rs) => [...rs, {
+              key: `add${Date.now()}`, run: null, size: sizes[0] ?? '96F', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '',
+            }])}>+ Add cable at this splice</button>
+          )}
           <div className="entryrow">
             <div className="what"><b>Coil / slack</b><span className="muted">IN and OUT marks</span></div>
             <label className="seq">IN<input inputMode="decimal" value={coilIn} onChange={(e) => setCoilIn(e.target.value)} placeholder="mark" aria-label="Coil IN mark" /></label>
