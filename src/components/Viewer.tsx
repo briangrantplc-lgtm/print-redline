@@ -5,12 +5,17 @@ import { supabase } from '../lib/supabase'
 import { useRedlines } from '../lib/sync'
 import { useSynced } from '../lib/synced'
 import { SYMBOL_SCALE, findSymbol, makeTemplate, nearest, onText, readPage, renderInk, spanFeet, templatePreview, type Bitmap, type PageRead, type Template } from '../lib/printread'
-import type { Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
+import type { Change, Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
 import Shape from './Shape'
+import { bbox } from '../lib/shapes'
 import PinDialog, { KIND_NAME } from './PinDialog'
 import { ReadPanel, RunDialog, TeachDialog, sizeColor } from './FootageDialogs'
 import Report from './Report'
-import { locNames } from '../lib/report'
+import { buildChangesWorkbook, locNames } from '../lib/report'
+import { changeNumbers, guessType, nearbyText } from '../lib/changes'
+import { buildRedlinedPdf } from '../lib/exportPdf'
+import ChangeDialog from './ChangeDialog'
+import ChangesPanel from './ChangesPanel'
 
 const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: 'pan', label: 'Move / select', icon: '✋' },
@@ -68,7 +73,13 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const runs = useSynced<Run>('runs', 'print_id', print.id)
   const entries = useSynced<Entry>('entries', 'print_id', print.id)
   const symbols = useSynced<Symbol>('symbols', 'crew_id', job.crew_id)
-  const pending = redPending + locs.pending + runs.pending + entries.pending + symbols.pending
+  const changes = useSynced<Change>('changes', 'print_id', print.id)
+  const pending = redPending + locs.pending + runs.pending + entries.pending + symbols.pending + changes.pending
+  const original = useRef<ArrayBuffer | null>(null)
+  const pendingSelect = useRef<string | null>(null)
+  const [openChange, setOpenChange] = useState<{ c: Change; isNew: boolean; suggestions: string[] } | null>(null)
+  const numbers = useMemo(() => changeNumbers(changes.rows), [changes.rows])
+  const changeOf = useMemo(() => new Map(changes.rows.filter((c) => c.redline_id).map((c) => [c.redline_id!, c])), [changes.rows])
 
   const [reads, setReads] = useState<Map<number, PageRead>>(new Map())
   const [openLoc, setOpenLoc] = useState<string | null>(null)
@@ -76,7 +87,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const [editRun, setEditRun] = useState<{ run: Run; isNew: boolean } | null>(null)
   const [teachBox, setTeachBox] = useState<{ a: Pt; b: Pt } | null>(null)
   const [teachTpl, setTeachTpl] = useState<{ tpl: Template; preview: string } | null>(null)
-  const [panel, setPanel] = useState<'read' | 'report' | null>(null)
+  const [panel, setPanel] = useState<'read' | 'report' | 'changes' | null>(null)
   const [find, setFind] = useState<{ busy: boolean; progress: string | null; result: string | null }>({ busy: false, progress: null, result: null })
   const inkCache = useRef<{ page: number; bmp: Bitmap } | null>(null)
 
@@ -98,6 +109,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
           buf = await data.arrayBuffer()
           await cache?.put(key, new Response(buf.slice(0), { headers: { 'content-type': 'application/pdf' } }))
         }
+        original.current = buf.slice(0) // pdf.js takes ownership of the buffer it's given
         const d = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise
         if (alive) setDoc(d)
       } catch (e) { if (alive) setErr((e as Error).message) }
@@ -112,7 +124,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     doc.getPage(pageNo).then((p) => {
       if (!alive) return
       const vp = p.getViewport({ scale: 1 })
-      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(null); setRunDraft(null)
+      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(pendingSelect.current); pendingSelect.current = null; setRunDraft(null)
       readPage(p).then((r) => alive && setReads((m) => new Map(m).set(pageNo, r))).catch(() => {})
       const el = stage.current!
       setZoom(Math.min(el.clientWidth / vp.width, el.clientHeight / vp.height) * 0.98)
@@ -266,14 +278,14 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     if (!draft) return
     const d = draft.data as any
     const tiny = draft.kind === 'pen' ? d.points.length < 2 : Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) * zoom < 6
-    if (!tiny) { const row = add(draft); setMine((m) => [...m, row]) }
+    if (!tiny) { const row = add(draft); setMine((m) => [...m, row]); setSelected(row.id) }
     setDraft(null)
   }
 
   function placeText() {
     if (textAt && textVal.trim()) {
       const row = add({ page: pageNo, color, kind: 'text', data: { at: textAt, text: textVal.trim(), size: 14 } })
-      setMine((m) => [...m, row])
+      setMine((m) => [...m, row]); setSelected(row.id)
     }
     setTextAt(null)
   }
@@ -285,8 +297,49 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   }
   function deleteSelected() {
     const r = redlines.find((x) => x.id === selected)
-    if (r) { remove(r); setMine((m) => m.filter((x) => x.id !== r.id)) }
+    if (r) {
+      remove(r); setMine((m) => m.filter((x) => x.id !== r.id))
+      const c = changeOf.get(r.id)
+      if (c) changes.remove(c)
+    }
     setSelected(null)
+  }
+
+  /* ---------------- Change log ---------------- */
+  function logChange(r: Redline) {
+    const existing = changeOf.get(r.id)
+    const texts = reads.get(r.page)?.texts ?? []
+    const suggestions = nearbyText(r, texts)
+    if (existing) return setOpenChange({ c: existing, isNew: false, suggestions })
+    const d = r.data as any
+    setOpenChange({
+      isNew: true, suggestions,
+      c: { id: crypto.randomUUID(), print_id: print.id, redline_id: r.id, page: r.page, change_type: guessType(suggestions),
+        item: suggestions[0] ?? null, planned: null, as_built: r.kind === 'text' ? d.text : null, comment: null,
+        author: me.id, author_name: me.name, created_at: new Date().toISOString() },
+    })
+  }
+  function openFromList(c: Change) {
+    setPanel(null)
+    if (c.page !== pageNo) { pendingSelect.current = c.redline_id; setPageNo(c.page) } else setSelected(c.redline_id)
+    setTool('pan')
+    const r = redlines.find((x) => x.id === c.redline_id)
+    setOpenChange({ c, isNew: false, suggestions: r ? nearbyText(r, reads.get(c.page)?.texts ?? []) : [] })
+  }
+  function download(blob: Blob, name: string) {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob); a.download = name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+  }
+  const baseName = `${job.name}${job.job_number ? `_${job.job_number}` : ''}`.replace(/[^\w-]+/g, '_')
+  async function exportExcel() {
+    download(await buildChangesWorkbook(changes.rows, print), `${baseName}_as-built_changes.xlsx`)
+  }
+  async function exportPdf() {
+    if (!original.current || !doc) throw new Error('The print is still loading.')
+    const blob = await buildRedlinedPdf(original.current, doc, redlines, changes.rows, numbers,
+      { jobName: job.name, jobNumber: job.job_number, fileName: print.file_name })
+    download(blob, `${baseName}_REDLINE.pdf`)
   }
 
   /* ---------------- Footage: pins, runs, teaching ---------------- */
@@ -439,6 +492,17 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
                   onSelect={tool === 'pan' && mode === 'markup' ? () => setSelected(r.id) : undefined} />
               ))}
               {draft && <Shape r={{ ...draft, id: 'draft', print_id: print.id }} />}
+              {mode === 'markup' && onPage.map((r) => {
+                const c = changeOf.get(r.id)
+                if (!c) return null
+                const b = bbox(r), rr = clamp(9 / zoom, 5, 14)
+                return (
+                  <g key={`n${r.id}`} style={{ cursor: 'pointer' }} onPointerDown={(e) => { e.stopPropagation(); setSelected(r.id); logChange(r) }}>
+                    <circle cx={b.x1 + rr * 0.6} cy={b.y0 - rr * 0.6} r={rr} fill="#c00000" stroke="#fff" strokeWidth={rr / 6} />
+                    <text x={b.x1 + rr * 0.6} y={b.y0 - rr * 0.6} fill="#fff" fontSize={rr * 1.1} fontWeight="bold" textAnchor="middle" dominantBaseline="central">{numbers.get(c.id)}</text>
+                  </g>
+                )
+              })}
               {mode === 'footage' && (() => {
                 const pr = clamp(9 / zoom, 3, 12), sw = clamp(2 / zoom, 0.8, 3), fs = clamp(11 / zoom, 6, 16)
                 const tappable = tool === 'pan' || tool === 'pole' || tool === 'terminal'
@@ -535,7 +599,14 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         ))}
         <span className="sep" />
         <button className="tool" onClick={undo} disabled={!mine.length} title="Undo my last markup"><span>↶</span><small>Undo</small></button>
+        {selected && (() => {
+          const r = redlines.find((x) => x.id === selected)
+          const c = r && changeOf.get(r.id)
+          return r && <button className="tool on" onClick={() => logChange(r)}><span>📝</span><small>{c ? `Change #${numbers.get(c.id)}` : 'Log change'}</small></button>
+        })()}
         {selected && <button className="tool danger" onClick={deleteSelected}><span>🗑</span><small>Delete</small></button>}
+        <span className="sep" />
+        <button className="tool" onClick={() => setPanel('changes')}><span>📋</span><small>Changes{changes.rows.length ? ` (${changes.rows.length})` : ''}</small></button>
       </div>
       )}
 
@@ -560,6 +631,14 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
           onClose={() => { setPanel(null); setFind((f) => ({ ...f, result: null })) }} />
       )}
       {panel === 'report' && <Report job={job} onClose={() => setPanel(null)} />}
+      {panel === 'changes' && (
+        <ChangesPanel changes={changes.rows} numbers={numbers} onOpen={openFromList} onExcel={exportExcel} onPdf={exportPdf} onClose={() => setPanel(null)} />
+      )}
+      {openChange && (
+        <ChangeDialog key={openChange.c.id} change={openChange.c} num={openChange.isNew ? null : numbers.get(openChange.c.id) ?? null}
+          suggestions={openChange.suggestions} onSave={(c) => changes.save(c)}
+          onDelete={openChange.isNew ? null : () => changes.remove(openChange.c)} onClose={() => setOpenChange(null)} />
+      )}
     </div>
   )
 }

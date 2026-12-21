@@ -52,3 +52,11 @@ export type Entry = {
   author?: string; author_name?: string | null; created_at?: string
   deleted?: boolean
 }
+
+export type ChangeType = 'footage' | 'pole' | 'splice' | 'terminal' | 'cable' | 'note' | 'other'
+export type Change = {
+  id: string; print_id: string; redline_id: string | null; page: number
+  change_type: ChangeType; item: string | null; planned: string | null; as_built: string | null; comment: string | null
+  author?: string; author_name?: string | null; created_at?: string
+  deleted?: boolean
+}
