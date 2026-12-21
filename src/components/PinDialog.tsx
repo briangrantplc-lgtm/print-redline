@@ -42,7 +42,13 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
   const [notes, setNotes] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
   // Splice: the terminals whose tails end here, and the end tic mark typed for each.
-  const [tailIds, setTailIds] = useState(() => terminals.filter((t) => t.loc.callout?.ends_at === loc.id).map((t) => t.loc.id))
+  // Listed: terminals already ending here, plus every terminal not yet tied to a splice.
+  const [dropped, setDropped] = useState<string[]>([])
+  const listed = terminals
+    .filter((t) => (t.loc.callout?.ends_at === loc.id || !t.loc.callout?.ends_at) && !dropped.includes(t.loc.id))
+    .sort((a, b) => (a.loc.callout?.ends_at === loc.id ? 0 : 1) - (b.loc.callout?.ends_at === loc.id ? 0 : 1)
+      || (a.loc.page === loc.page ? 0 : 1) - (b.loc.page === loc.page ? 0 : 1)
+      || a.name.localeCompare(b.name, undefined, { numeric: true }))
   const [ends, setEnds] = useState<Record<string, string>>({})
 
   // One line per cable run that leaves this pole, with the planned span read off the print.
@@ -98,17 +104,17 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
     onClose()
   }
 
-  /** Link or unlink terminals to this splice, and build an entry for each end tic mark typed. */
+  /** Tie each terminal with an end tic mark to this splice (untie any taken off), and build its end-mark entry. */
   function saveTails(): Entry[] {
     if (kind !== 'splice') return []
-    for (const t of terminals) {
-      const want = tailIds.includes(t.loc.id), has = t.loc.callout?.ends_at === loc.id
-      if (want !== has) onSaveLoc({ ...t.loc, callout: { dx: NaN, dy: NaN, ...(t.loc.callout ?? {}), ends_at: want ? loc.id : null } })
-    }
+    const link = (t: TermInfo, on: boolean) =>
+      onSaveLoc({ ...t.loc, callout: { dx: NaN, dy: NaN, ...(t.loc.callout ?? {}), ends_at: on ? loc.id : null } })
+    for (const id of dropped) { const t = terminals.find((x) => x.loc.id === id); if (t?.loc.callout?.ends_at === loc.id) link(t, false) }
     const out: Entry[] = []
-    for (const id of tailIds) {
-      const t = terminals.find((x) => x.loc.id === id), end = num(ends[id] ?? '')
-      if (!t || end === null) continue
+    for (const t of listed) {
+      const end = num(ends[t.loc.id] ?? '')
+      if (end === null) continue
+      if (t.loc.callout?.ends_at !== loc.id) link(t, true)
       out.push({
         id: crypto.randomUUID(), print_id: t.loc.print_id, location_id: t.loc.id, run_id: null, page: t.loc.page,
         work_date: date, crew_name: crew.trim() || null, cable_size: 'Tail',
@@ -147,6 +153,32 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
           <label>Crew<input value={crew} onChange={(e) => setCrew(e.target.value)} placeholder="Crew name" /></label>
         </div>
 
+        {isSplice && (
+          <div className="entryrows">
+            <b>Terminals at this splice <span className="muted small">type each end tic mark</span></b>
+            {!listed.length && <p className="muted small">No terminal pins waiting for an end mark. Drop terminal pins with their starting tic marks first.</p>}
+            {listed.map((t) => {
+              const here = t.loc.callout?.ends_at === loc.id
+              const typed = num(ends[t.loc.id] ?? ''), end = typed ?? (here ? t.end : null)
+              const len = end != null && t.start != null && Number.isFinite(end) ? Math.abs(end - t.start) : null
+              return (
+                <div key={t.loc.id} className="entryrow">
+                  <div className="what">
+                    <b>{t.name}{t.loc.page !== loc.page && <span className="muted small"> · page {t.loc.page}</span>}</b>
+                    <span className="muted">start {t.start ?? '—'}{len != null && <> · tail <b>{len.toLocaleString()}'</b></>}</span>
+                  </div>
+                  <label className="seq">End
+                    <input inputMode="decimal" value={ends[t.loc.id] ?? ''} placeholder={here && t.end != null ? String(t.end) : 'mark'} aria-label={`${t.name} end tic mark`}
+                      onChange={(e) => setEnds({ ...ends, [t.loc.id]: e.target.value })} />
+                  </label>
+                  {here && <button type="button" className="small" aria-label={`${t.name} doesn't end here`} title="Doesn't end here"
+                    onClick={() => setDropped([...dropped, t.loc.id])}>✕</button>}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         <div className="entryrows">
           {rows.map((r) => (
             <div key={r.key} className="entryrow">
@@ -184,42 +216,6 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
             <input inputMode="decimal" value={coil} onChange={(e) => setCoil(e.target.value)} placeholder={autoCoil() != null ? String(autoCoil()) : 'feet'} aria-label="Coil feet" />
           </div>
         </div>
-        {isSplice && (() => {
-          const linked = tailIds.map((id) => terminals.find((t) => t.loc.id === id)).filter((t): t is TermInfo => !!t)
-          const rest = terminals.filter((t) => !tailIds.includes(t.loc.id))
-            .sort((a, b) => (a.loc.page === loc.page ? 0 : 1) - (b.loc.page === loc.page ? 0 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }))
-          return (
-            <div className="entryrows">
-              <b>Terminal tails ending here</b>
-              {!linked.length && <p className="muted small">Add each terminal whose tail runs back to this splice, then enter its end tic mark.</p>}
-              {linked.map((t) => {
-                const typed = num(ends[t.loc.id] ?? ''), end = typed ?? t.end
-                const len = end != null && t.start != null && Number.isFinite(end) ? Math.abs(end - t.start) : null
-                return (
-                  <div key={t.loc.id} className="entryrow">
-                    <div className="what">
-                      <b>{t.name}</b>
-                      <span className="muted">start {t.start ?? '—'}{len != null && <> · tail <b>{len.toLocaleString()}'</b></>}</span>
-                    </div>
-                    <label className="seq">End
-                      <input inputMode="decimal" value={ends[t.loc.id] ?? ''} placeholder={t.end != null ? String(t.end) : 'mark'} aria-label={`${t.name} end tic mark`}
-                        onChange={(e) => setEnds({ ...ends, [t.loc.id]: e.target.value })} />
-                    </label>
-                    <button type="button" className="small" aria-label={`Take ${t.name} off this splice`}
-                      onClick={() => setTailIds(tailIds.filter((x) => x !== t.loc.id))}>✕</button>
-                  </div>
-                )
-              })}
-              {rest.length > 0 && (
-                <select value="" onChange={(e) => e.target.value && setTailIds([...tailIds, e.target.value])} aria-label="Add a terminal">
-                  <option value="">+ Add a terminal that ends here</option>
-                  {rest.map((t) => <option key={t.loc.id} value={t.loc.id}>{t.name}{t.loc.page !== loc.page ? ` (page ${t.loc.page})` : ''}</option>)}
-                </select>
-              )}
-              {!terminals.length && <p className="muted small">No terminal pins on this print yet.</p>}
-            </div>
-          )
-        })()}
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" />
         <details className="calltext">
           <summary>Redline callout text <span className="muted small">{callText.trim() ? 'typed by hand' : 'filled in from the marks'}</span></summary>

@@ -25,12 +25,6 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
   const [label, setLabel] = useState(loc.label ?? '')
   const [kind, setKind] = useState<LocKind>(loc.kind)
   const [tic, setTic] = useState('')
-  const [endsAt, setEndsAt] = useState(() => {
-    if (loc.callout?.ends_at) return loc.callout.ends_at
-    // Default to the closest splice on the same sheet.
-    const same = splices.filter((s) => s.page === loc.page).sort((a, b) => Math.hypot(a.x - loc.x, a.y - loc.y) - Math.hypot(b.x - loc.x, b.y - loc.y))
-    return same[0]?.id ?? ''
-  })
   const [date, setDate] = useState(today())
   const [crew, setCrew] = useState(() => rememberedCrew(crewName))
   const [notes, setNotes] = useState('')
@@ -43,9 +37,7 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
 
   function save() {
     if (bad) { setMsg('The tic mark must be a number.'); return }
-    const link = endsAt || null
-    if (label.trim() !== (loc.label ?? '') || kind !== loc.kind || link !== (loc.callout?.ends_at ?? null))
-      onSaveLoc({ ...loc, label: label.trim() || null, kind, callout: { dx: NaN, dy: NaN, ...(loc.callout ?? {}), ends_at: link } })
+    if (label.trim() !== (loc.label ?? '') || kind !== loc.kind) onSaveLoc({ ...loc, label: label.trim() || null, kind })
     if (n !== null || notes.trim()) {
       localStorage.setItem('crew-name', crew.trim())
       onSaveEntries([{
@@ -73,7 +65,7 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
         </div>
 
         <div className="grid2">
-          <label>Terminal #
+          <label>Terminal name
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. C1" autoFocus={!loc.label} />
           </label>
           <label>Starting tic mark
@@ -81,15 +73,9 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
           </label>
         </div>
 
-        <label>Tail ends at splice
-          <select value={endsAt} onChange={(e) => setEndsAt(e.target.value)}>
-            <option value="">Not set</option>
-            {splices.map((sp) => <option key={sp.id} value={sp.id}>{names.get(sp.id) ?? 'Splice'} (page {sp.page})</option>)}
-          </select>
-        </label>
-        {!splices.length && <p className="muted small">Drop a splice pin where the tail ends, then pick it here.</p>}
-        <p className="small">
-          End tic mark: {end != null ? <b>{end}</b> : <span className="muted">entered at the splice</span>}
+        <p className="small muted">
+          End tic mark: {end != null ? <b>{end}</b> : 'entered at the splice'}
+          {end != null && loc.callout?.ends_at && splices.some((sp) => sp.id === loc.callout!.ends_at) && <> at {names.get(loc.callout.ends_at) ?? 'splice'}</>}
           {tail != null && <> · tail <b>{tail.toLocaleString()}'</b></>}
         </p>
 
