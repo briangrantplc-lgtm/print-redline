@@ -14,6 +14,8 @@ import Report from './Report'
 import { buildChangesWorkbook, locNames } from '../lib/report'
 import { changeNumbers, guessType, nearbyText } from '../lib/changes'
 import { buildRedlinedPdf } from '../lib/exportPdf'
+import { CALLOUT, layoutPage, offsetOf, lastReading, type CalloutBox, type CalloutKey } from '../lib/callouts'
+import type { Offset } from '../lib/types'
 import ChangeDialog from './ChangeDialog'
 import ChangesPanel from './ChangesPanel'
 
@@ -88,6 +90,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const [teachBox, setTeachBox] = useState<{ a: Pt; b: Pt } | null>(null)
   const [teachTpl, setTeachTpl] = useState<{ tpl: Template; preview: string } | null>(null)
   const [panel, setPanel] = useState<'read' | 'report' | 'changes' | null>(null)
+  const [drag, setDrag] = useState<{ loc: string; key: CalloutKey; start: Pt; orig: Offset; off: Offset; moved: boolean } | null>(null)
   const [find, setFind] = useState<{ busy: boolean; progress: string | null; result: string | null }>({ busy: false, progress: null, result: null })
   const inkCache = useRef<{ page: number; bmp: Bitmap } | null>(null)
 
@@ -337,7 +340,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   }
   async function exportPdf() {
     if (!original.current || !doc) throw new Error('The print is still loading.')
-    const blob = await buildRedlinedPdf(original.current, doc, redlines, changes.rows, numbers,
+    const blob = await buildRedlinedPdf(original.current, doc, redlines, changes.rows, numbers, locs.rows, entries.rows,
       { jobName: job.name, jobNumber: job.job_number, fileName: print.file_name })
     download(blob, `${baseName}_REDLINE.pdf`)
   }
@@ -349,7 +352,38 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const doneLocs = useMemo(() => new Set(entries.rows.map((e) => e.location_id)), [entries.rows])
   const printSizes = useMemo(() => [...new Set([...reads.values()].flatMap((r) => r.cableSizes))], [reads])
   const names = useMemo(() => locNames(locs.rows), [locs.rows])
+  const pageCallouts = useMemo(() => layoutPage(pageLocs, entries.rows, drag), [pageLocs, entries.rows, drag])
   const snapR = 22 / zoom
+
+  /* Drag a callout box to tidy the redline; a tap without moving opens the pin. */
+  function startDrag(e: React.PointerEvent, l: Loc, b: CalloutBox) {
+    e.stopPropagation()
+    ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+    const off = { dx: b.x0 - l.x, dy: b.y0 - l.y }
+    setDrag({ loc: l.id, key: b.key, start: toPdf(e), orig: off, off, moved: false })
+  }
+  function moveDrag(e: React.PointerEvent) {
+    if (!drag) return
+    e.stopPropagation()
+    const p = toPdf(e), dx = p[0] - drag.start[0], dy = p[1] - drag.start[1]
+    if (!drag.moved && Math.hypot(dx, dy) * zoom < 4) return
+    setDrag({ ...drag, moved: true, off: { dx: drag.orig.dx + dx, dy: drag.orig.dy + dy } })
+  }
+  function endDrag(e: React.PointerEvent) {
+    if (!drag) return
+    e.stopPropagation()
+    const l = locs.rows.find((x) => x.id === drag.loc)
+    if (l && drag.moved) {
+      const off = { dx: Math.round(drag.off.dx * 10) / 10, dy: Math.round(drag.off.dy * 10) / 10 }
+      // Pin down where the other box of this pin is showing now, so it stays put.
+      const main = pageCallouts.find((c) => c.loc.id === l.id && c.box.key === 'main')?.box
+      const coil = pageCallouts.find((c) => c.loc.id === l.id && c.box.key === 'coil')?.box
+      const c = { ...(l.callout ?? {}), ...(main ? { dx: main.x0 - l.x, dy: main.y0 - l.y } : offsetOf(l.callout, 'main', [])),
+        ...(coil && !l.callout?.coil ? { coil: { dx: coil.x0 - l.x, dy: coil.y0 - l.y } } : {}) }
+      locs.save({ ...l, callout: drag.key === 'main' ? { ...c, ...off } : { ...c, coil: off } })
+    } else if (l && e.type === 'pointerup') setOpenLoc(l.id)
+    setDrag(null)
+  }
 
   function addPin(p: Pt, kind: LocKind) {
     const near = nearest(pageLocs, p[0], p[1], snapR)
@@ -492,6 +526,19 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
                   onSelect={tool === 'pan' && mode === 'markup' ? () => setSelected(r.id) : undefined} />
               ))}
               {draft && <Shape r={{ ...draft, id: 'draft', print_id: print.id }} />}
+              {pageCallouts.map(({ loc: l, box: b }) => (
+                <g key={`${l.id}:${b.key}`} className="callout" style={{ cursor: tool === 'pan' ? 'move' : undefined }}
+                  onPointerDown={tool === 'pan' ? (e) => startDrag(e, l, b) : undefined}
+                  onPointerMove={tool === 'pan' ? moveDrag : undefined} onPointerUp={tool === 'pan' ? endDrag : undefined} onPointerCancel={tool === 'pan' ? endDrag : undefined}>
+                  <polyline points={b.leader.map((p) => p.join(',')).join(' ')} fill="none" stroke={CALLOUT.leader} strokeWidth={CALLOUT.leaderW} />
+                  <polyline points={b.arrow.map((p) => p.join(',')).join(' ')} fill="none" stroke={CALLOUT.leader} strokeWidth={CALLOUT.leaderW} />
+                  <rect x={b.x0} y={b.y0} width={b.x1 - b.x0} height={b.y1 - b.y0} fill={CALLOUT.fill} />
+                  {b.lines.map((t, i) => (
+                    <text key={i} x={b.x0 + CALLOUT.pad + 1} y={b.y0 + CALLOUT.pad + CALLOUT.line * i + CALLOUT.font * 0.9} fontSize={CALLOUT.font}
+                      fontFamily="Helvetica, Arial, sans-serif" fill={CALLOUT.text}>{t}</text>
+                  ))}
+                </g>
+              ))}
               {mode === 'markup' && onPage.map((r) => {
                 const c = changeOf.get(r.id)
                 if (!c) return null
@@ -615,7 +662,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         if (!l) return null
         return (
           <PinDialog key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
-            names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} sizes={printSizes} me={me} crewName={crewName}
+            names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} readingAt={(id, run) => lastReading(entries.rows, id, run)} sizes={printSizes} me={me} crewName={crewName}
             onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
             onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
         )

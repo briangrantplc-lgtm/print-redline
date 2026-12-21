@@ -35,8 +35,13 @@ export type Symbol = {
 export type Loc = {
   id: string; print_id: string; page: number; kind: LocKind; label: string | null
   x: number; y: number; source: 'manual' | 'found'; symbol_id: string | null
+  callout?: Callout | null
   deleted?: boolean
 }
+
+/** Placement of a pin's yellow callout box (offset from the pin) and any hand-typed text. */
+export type Offset = { dx: number; dy: number }
+export type Callout = Offset & { text?: string | null; coil?: Offset | null }
 
 export type RunPoint = { x: number; y: number; loc?: string }
 export type Run = {
@@ -49,6 +54,8 @@ export type Entry = {
   id: string; print_id: string; location_id: string | null; run_id: string | null; page: number
   work_date: string; crew_name: string | null; cable_size: string | null
   footage: number | null; coil: number | null; notes: string | null
+  reading?: number | null; reading_out?: number | null   // sequential marks (splice: P. and T.)
+  coil_in?: number | null; coil_out?: number | null       // slack coil IN / OUT marks
   author?: string; author_name?: string | null; created_at?: string
   deleted?: boolean
 }
