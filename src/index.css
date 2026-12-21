@@ -120,3 +120,8 @@ button.danger { border-color: var(--red); color: var(--red); }
 .calltext summary { cursor: pointer; font-size: 14px; }
 .calltext textarea { width: 100%; margin-top: 6px; font: 15px/1.3 Helvetica, Arial, sans-serif; box-sizing: border-box; }
 .callout text { user-select: none; pointer-events: none; }
+
+/* Primary / secondary terminal check boxes */
+.termtype { gap: 18px; }
+.check { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 600; font-size: 1rem; }
+.check input { width: 22px; height: 22px; margin: 0; flex: none; }

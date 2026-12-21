@@ -46,7 +46,10 @@ export type Callout = Offset & {
   coil?: Offset | null    // slack coil IN/OUT box
   tails?: Offset | null   // splice: box listing the terminal tails that end here
   ends_at?: string | null // terminal: the splice pin its tail runs back to
+  term_type?: TermType | null // terminal: primary or secondary (different pay rates)
 }
+export type TermType = 'primary' | 'secondary'
+export const TERM_TYPE_NAME: Record<TermType, string> = { primary: 'Primary', secondary: 'Secondary' }
 
 export type RunPoint = { x: number; y: number; loc?: string }
 export type Run = {

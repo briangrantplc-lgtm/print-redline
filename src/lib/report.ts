@@ -1,4 +1,4 @@
-import type { Change, Entry, Loc, Print, Run } from './types'
+import { TERM_TYPE_NAME, type Change, type Entry, type Loc, type Print, type Run } from './types'
 import { changeNumbers } from './changes'
 import { computeFootage, type Who } from './footage'
 
@@ -132,13 +132,26 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
     { header: 'Ends at splice', key: 'splice', width: 16 }, { header: 'Start tic mark', key: 'start', width: 14 },
     { header: 'End tic mark', key: 'end', width: 14 }, { header: 'Tail length (ft)', key: 'len', width: 16 },
     { header: 'Date', key: 'date', width: 12 }, { header: 'Crew', key: 'crew', width: 16 },
+    { header: 'Terminal type', key: 'type', width: 14 },
   ]
   for (const t of f.tails) {
     const row = ws5.addRow({ print: prints.get(t.term.print_id)?.file_name ?? '', page: t.term.page, term: nm(t.term), splice: nm(t.splice),
-      start: t.start, end: t.end, date: t.who?.date ?? '', crew: t.who?.crew ?? '' })
+      start: t.start, end: t.end, date: t.who?.date ?? '', crew: t.who?.crew ?? '', type: t.type ? TERM_TYPE_NAME[t.type] : 'Not set' })
     if (t.ft != null && (!t.who || keep(t.who))) row.getCell('len').value = { formula: `ABS(F${row.number}-E${row.number})`, result: t.ft }
   }
   head(ws5); totalRow(ws5, 'Total', ['G'])
+
+  // Primary and secondary terminals are billed at different rates: count and tail feet of each.
+  const ws6 = wb.addWorksheet('Terminals by type')
+  ws6.columns = [{ header: 'Terminal type', key: 'type', width: 16 }, { header: 'Terminals', key: 'n', width: 12 }, { header: 'Tail length (ft)', key: 'len', width: 16 }]
+  const types = ['Primary', 'Secondary', 'Not set']
+  types.forEach((ty, i) => {
+    const r = i + 2, these = f.tails.filter((t) => (t.type ? TERM_TYPE_NAME[t.type] : 'Not set') === ty)
+    ws6.addRow({ type: ty,
+      n: { formula: `COUNTIF('Terminal tails'!J:J,A${r})`, result: these.length },
+      len: { formula: `SUMIF('Terminal tails'!J:J,A${r},'Terminal tails'!G:G)`, result: these.reduce((s, t) => s + (t.ft != null && (!t.who || keep(t.who)) ? t.ft : 0), 0) } })
+  })
+  head(ws6); totalRow(ws6, 'Total', ['B', 'C'])
 
   if (d.changes?.length) addChangesSheet(wb, d.changes, d.prints)
 
