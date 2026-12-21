@@ -1,4 +1,4 @@
-import type { Entry, Loc, Run } from './types'
+import type { Entry, Loc, Run, TermType } from './types'
 
 /**
  * Live footage, worked out from the latest tic marks the crew entered (never a running total):
@@ -16,7 +16,7 @@ import type { Entry, Loc, Run } from './types'
 export type Who = { date: string; crew: string; worker: string }
 export type SpanCalc = { run: Run; a: Loc | null; b: Loc | null; markA: number | null; markB: number | null; ft: number | null; planned: number | null; how: 'marks' | 'typed' | null; who: Who | null }
 export type RunCalc = { run: Run; spans: SpanCalc[]; placed: number; planned: number; start: number | null; end: number | null }
-export type TailCalc = { term: Loc; splice: Loc | null; start: number | null; end: number | null; ft: number | null; who: Who | null }
+export type TailCalc = { term: Loc; type: TermType | null; splice: Loc | null; start: number | null; end: number | null; ft: number | null; who: Who | null }
 export type CoilCalc = { loc: Loc; coilIn: number | null; coilOut: number | null; ft: number; who: Who | null }
 export type SizeTotal = { size: string; planned: number; placed: number; coil: number }
 export type Footage = {
@@ -112,7 +112,7 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
     const here = byLoc.get(term.id) ?? []
     const s = newest(here.filter((e) => e.reading != null)), e = newest(here.filter((x) => x.reading_out != null))
     const start = s?.reading ?? null, end = e?.reading_out ?? null
-    return { term, splice: term.callout?.ends_at ? locMap.get(term.callout.ends_at) ?? null : null, start, end,
+    return { term, type: term.callout?.term_type ?? null, splice: term.callout?.ends_at ? locMap.get(term.callout.ends_at) ?? null : null, start, end,
       ft: start != null && end != null ? Math.abs(end - start) : null, who: start != null && end != null ? who(later(s, e)) : null }
   })
 

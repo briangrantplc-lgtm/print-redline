@@ -388,10 +388,16 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   }
 
   function addPin(p: Pt, kind: LocKind) {
-    const near = nearest(pageLocs, p[0], p[1], snapR)
-    if (near) { setOpenLoc(near.id); return }
-    const label = kind === 'pole' ? nearest(reads.get(pageNo)?.poleLabels ?? [], p[0], p[1], 30)?.text ?? null : null
-    const loc: Loc = { id: crypto.randomUUID(), print_id: print.id, page: pageNo, kind, label, x: p[0], y: p[1], source: 'manual', symbol_id: null }
+    // A pin of the same kind here opens. A pin of another kind (a splice on a pole) gets a new pin beside it,
+    // so a pole and a splice (or a terminal) can share one spot and each keep their own marks.
+    const same = nearest(pageLocs.filter((l) => l.kind === kind), p[0], p[1], snapR)
+    if (same) { setOpenLoc(same.id); return }
+    const other = nearest(pageLocs, p[0], p[1], snapR)
+    const at: Pt = other ? [other.x + 14 / zoom, other.y + 14 / zoom] : p
+    const poleOf = kind === 'pole' ? null : other?.kind === 'pole' ? other : null
+    const label = kind === 'pole' ? nearest(reads.get(pageNo)?.poleLabels ?? [], p[0], p[1], 30)?.text ?? null
+      : kind === 'splice' && poleOf?.label ? poleOf.label : null
+    const loc: Loc = { id: crypto.randomUUID(), print_id: print.id, page: pageNo, kind, label, x: at[0], y: at[1], source: 'manual', symbol_id: null }
     locs.save(loc)
     setOpenLoc(loc.id)
   }
@@ -585,7 +591,12 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
                       const fill = done ? '#00a000' : '#ff8c00', c = { fill, fillOpacity: 0.35, stroke: fill, strokeWidth: sw * 1.5 }
                       return (
                         <g key={l.id} style={{ cursor: tappable ? 'pointer' : undefined }}
-                          onPointerDown={tappable ? (e) => { e.stopPropagation(); setOpenLoc(l.id) } : undefined}>
+                          onPointerDown={tappable ? (e) => {
+                            e.stopPropagation()
+                            // With a pin tool, tapping a pin of another kind adds this kind at the same spot.
+                            if (tool === 'pole' || tool === 'terminal' || tool === 'splice') addPin([l.x, l.y], tool)
+                            else setOpenLoc(l.id)
+                          } : undefined}>
                           {l.kind === 'terminal' ? <rect x={l.x - pr} y={l.y - pr * 0.75} width={pr * 2} height={pr * 1.5} {...c} />
                             : l.kind === 'splice' ? <polygon points={`${l.x},${l.y - pr} ${l.x + pr},${l.y} ${l.x},${l.y + pr} ${l.x - pr},${l.y}`} {...c} />
                             : <circle cx={l.x} cy={l.y} r={pr} {...c} />}

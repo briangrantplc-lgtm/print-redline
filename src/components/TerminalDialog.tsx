@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Entry, Loc, LocKind } from '../lib/types'
+import { TERM_TYPE_NAME, type Entry, type Loc, type LocKind, type TermType } from '../lib/types'
 import { KIND_NAME, rememberedCrew, today } from './PinDialog'
 
 /**
@@ -28,6 +28,7 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
   const [date, setDate] = useState(today())
   const [crew, setCrew] = useState(() => rememberedCrew(crewName))
   const [notes, setNotes] = useState('')
+  const [termType, setTermType] = useState<TermType | null>(loc.callout?.term_type ?? null)
   const [msg, setMsg] = useState<string | null>(null)
 
   const n = tic.trim() === '' ? null : Number(tic)
@@ -37,7 +38,9 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
 
   function save() {
     if (bad) { setMsg('The tic mark must be a number.'); return }
-    if (label.trim() !== (loc.label ?? '') || kind !== loc.kind) onSaveLoc({ ...loc, label: label.trim() || null, kind })
+    if (label.trim() !== (loc.label ?? '') || kind !== loc.kind || termType !== (loc.callout?.term_type ?? null))
+      onSaveLoc({ ...loc, label: label.trim() || null, kind,
+        callout: termType !== (loc.callout?.term_type ?? null) ? { dx: NaN, dy: NaN, ...(loc.callout ?? {}), term_type: termType } : loc.callout })
     if (n !== null || notes.trim()) {
       localStorage.setItem('crew-name', crew.trim())
       onSaveEntries([{
@@ -71,6 +74,16 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
           <label>Starting tic mark
             <input inputMode="decimal" value={tic} onChange={(e) => setTic(e.target.value)} placeholder={start != null ? String(start) : 'mark'} autoFocus={!!loc.label} />
           </label>
+        </div>
+
+        {/* Primary and secondary terminals are paid at different rates. */}
+        <div className="row termtype" role="group" aria-label="Terminal type">
+          {(Object.keys(TERM_TYPE_NAME) as TermType[]).map((t) => (
+            <label key={t} className="check">
+              <input type="checkbox" checked={termType === t} onChange={(e) => setTermType(e.target.checked ? t : null)} />
+              {TERM_TYPE_NAME[t]}
+            </label>
+          ))}
         </div>
 
         <p className="small muted">

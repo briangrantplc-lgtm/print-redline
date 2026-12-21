@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type Who } from '../lib/footage'
-import type { Change, Entry, Job, Loc, Print, Run } from '../lib/types'
+import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
 
 const ft = (n: number) => `${Math.round(n).toLocaleString()}'`
 
@@ -135,11 +135,13 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
             </table>
 
             <b>Terminal tails</b>
+            {f.tails.length > 0 && <p className="muted small">{(['primary', 'secondary'] as const).map((ty) => `${f.tails.filter((t) => t.type === ty).length} ${TERM_TYPE_NAME[ty].toLowerCase()}`).join(' · ')}
+              {f.tails.some((t) => !t.type) && ` · ${f.tails.filter((t) => !t.type).length} not set`}</p>}
             <table className="tbl">
-              <thead><tr><th>Terminal</th><th>Splice</th><th>Start</th><th>End</th><th>Tail</th></tr></thead>
+              <thead><tr><th>Terminal</th><th>Type</th><th>Splice</th><th>Start</th><th>End</th><th>Tail</th></tr></thead>
               <tbody>
-                {f.tails.map((t) => <tr key={t.term.id}><td>{nm(t.term)}</td><td>{nm(t.splice)}</td><td>{t.start ?? '—'}</td><td>{t.end ?? '—'}</td><td><b>{t.ft != null ? ft(t.ft) : '—'}</b></td></tr>)}
-                {!f.tails.length && <tr><td colSpan={5} className="muted">No terminal pins yet.</td></tr>}
+                {f.tails.map((t) => <tr key={t.term.id}><td>{nm(t.term)}</td><td>{t.type ? TERM_TYPE_NAME[t.type] : <span className="muted">not set</span>}</td><td>{nm(t.splice)}</td><td>{t.start ?? '—'}</td><td>{t.end ?? '—'}</td><td><b>{t.ft != null ? ft(t.ft) : '—'}</b></td></tr>)}
+                {!f.tails.length && <tr><td colSpan={6} className="muted">No terminal pins yet.</td></tr>}
               </tbody>
             </table>
 
