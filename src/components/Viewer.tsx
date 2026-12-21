@@ -8,7 +8,7 @@ import { SYMBOL_SCALE, findSymbol, makeTemplate, nearest, onText, readPage, rend
 import type { Change, Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
 import Shape from './Shape'
 import { bbox } from '../lib/shapes'
-import PinDialog, { KIND_NAME, type TermInfo } from './PinDialog'
+import PinDialog, { KIND_NAME, type CableInfo, type TermInfo } from './PinDialog'
 import { ReadPanel, RunDialog, TeachDialog, sizeColor } from './FootageDialogs'
 import Report from './Report'
 import { buildChangesWorkbook, locNames } from '../lib/report'
@@ -673,8 +673,14 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
               onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
           )
         }
+        // Cables named at poles and splices on this print, the most recently marked first.
+        const byKey = new Map<string, Entry>()
+        for (const e of entries.rows) if (e.cable_key && !e.deleted && (!byKey.has(e.cable_key) || (e.work_date + (e.created_at ?? '')) > (byKey.get(e.cable_key)!.work_date + (byKey.get(e.cable_key)!.created_at ?? '')))) byKey.set(e.cable_key, e)
+        const cables: CableInfo[] = [...byKey.entries()]
+          .sort((a, b) => (b[1].work_date + (b[1].created_at ?? '')).localeCompare(a[1].work_date + (a[1].created_at ?? '')))
+          .map(([key, e]) => ({ key, size: e.cable_size ?? '', label: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(key) ? `${e.cable_size ?? 'Cable'} at ${names.get(e.location_id ?? '') ?? 'a splice'}` : key }))
         return (
-          <PinDialog terminals={terms} key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
+          <PinDialog terminals={terms} cables={cables} key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
             names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} readingAt={(id, run) => lastReading(entries.rows, id, run)} sizes={printSizes} me={me} crewName={crewName}
             onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
             onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />

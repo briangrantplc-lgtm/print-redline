@@ -61,7 +61,8 @@ export function calloutText(loc: Loc, entries: Entry[], allLocs: Loc[] = []): Re
   } else {
     const reads = latest(mine, (e) => e.reading != null)
     const id = loc.kind === 'terminal' && loc.label ? `${loc.label.trim()}:` : ''
-    main = reads.map((e) => (reads.length > 1 && !id ? `${e.cable_size ?? ''}:${e.reading}` : `${id}${e.reading}`))
+    // One cable: just its mark. Several cables on the pole: each cable's count over its mark, like a splice.
+    main = reads.length > 1 && !id ? reads.flatMap((e) => [count(e.cable_size), fmt(e.reading)]) : reads.map((e) => `${id}${e.reading}`)
     if (coils.length) coil = coilLines(coils[coils.length - 1])
   }
 

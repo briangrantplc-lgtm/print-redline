@@ -12,12 +12,16 @@ export function rememberedCrew(fallback: string) {
 const CABLE_SIZES = ['12F', '24F', '48F', '96F', '144F', '288F', '432F']
 
 export type TermInfo = { loc: Loc; name: string; start: number | null; end: number | null }
+/** A cable added at a pole or splice, named so its tic marks at other pins add up as one cable. */
+export type CableInfo = { key: string; size: string; label: string }
+const isUuid = (k: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(k)
+const sizeTag = (s: string) => s.replace(/F$/i, '')
 
 type Row = { key: string; run: Run | null; size: string; planned: number | null; to: string | null; toId: string | null; ft: string; rd: string; rdOut: string
-  ck?: string | null; prevP?: number | null; prevT?: number | null }  // ck: which cable at a splice
+  ck?: string | null; prevP?: number | null; prevT?: number | null; auto?: boolean }  // ck: which cable (its name); auto: name picked for it
 
 /** The box a worker fills in at a pole or terminal: what was placed there, by which crew, on what day. */
-export default function PinDialog({ loc, name, runs, names, entries, readingAt, terminals = [], sizes, me, crewName, onSaveLoc, onDeleteLoc, onSaveEntries, onDeleteEntry, onClose }: {
+export default function PinDialog({ loc, name, runs, names, entries, readingAt, terminals = [], cables = [], sizes, me, crewName, onSaveLoc, onDeleteLoc, onSaveEntries, onDeleteEntry, onClose }: {
   loc: Loc
   name: string
   runs: Run[]                         // runs on this page
@@ -25,6 +29,7 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
   entries: Entry[]                    // entries at this location
   readingAt: (locId: string, runId: string | null) => number | null  // latest sequential mark at another pin
   terminals?: TermInfo[]              // every terminal on the print (for a splice: whose tails end here)
+  cables?: CableInfo[]                // named cables already on the print
   sizes: string[]
   me: { id: string; name: string }
   crewName: string
@@ -55,6 +60,19 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
       || a.name.localeCompare(b.name, undefined, { numeric: true }))
   const [ends, setEnds] = useState<Record<string, string>>({})
 
+  /** Next free name for a new cable of this size on the print: 144 A, 144 B, ... */
+  const newName = (size: string, rs: Row[]) => {
+    const taken = new Set([...cables.map((c) => c.key), ...rs.map((r) => r.ck ?? '')])
+    for (let i = 0; ; i++) {
+      const n = `${sizeTag(size)} ${i < 26 ? String.fromCharCode(65 + i) : i + 1}`
+      if (!taken.has(n)) return n
+    }
+  }
+  /** The cable a new row most likely is: the latest cable on the print not already listed here, else a new one. */
+  const nextCable = (rs: Row[], size: string) => {
+    const c = cables.find((x) => !rs.some((r) => r.ck === x.key))
+    return c ? { ck: c.key, size: c.size, auto: false } : { ck: newName(size, rs), size, auto: true }
+  }
   // One line per cable run that leaves this pole, with the planned span read off the print.
   const [rows, setRows] = useState<Row[]>(() => {
     const out: Row[] = []
@@ -68,8 +86,8 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
         out.push({ key: `${r.id}:${i}`, run: r, size: r.cable_size, planned: r.spans[seg] ?? null, to: other ? names.get(other) ?? null : null, toId: other ?? null, ft: '', rd: '', rdOut: '' })
       })
     }
-    if (loc.kind === 'splice') {
-      // Cables already entered at this splice, one row each, even when several share a size.
+    if (loc.kind !== 'terminal') {
+      // Cables already entered at this pole or splice, one row each, even when several share a size.
       const latestBy = new Map<string, Entry>()
       for (const e of [...entries].filter((e) => !e.deleted && (e.reading != null || e.reading_out != null))
         .sort((a, b) => (a.work_date + (a.created_at ?? '')).localeCompare(b.work_date + (b.created_at ?? ''))))
@@ -81,10 +99,12 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
           ck: e.cable_key ?? null, prevP: e.reading ?? null, prevT: e.reading_out ?? null })
       }
     }
-    if (!out.length) out.push({ key: 'free', run: null, size: loc.kind === 'terminal' ? 'Tail' : sizes[0] ?? '', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '' })
+    if (!out.length && loc.kind !== 'terminal') out.push({ key: 'addfree', run: null, planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '', ...nextCable(out, sizes[0] ?? '144F') })
+    if (!out.length) out.push({ key: 'free', run: null, size: 'Tail', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '' })
     return out
   })
   const setRow = (k: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)))
+  const cableName = (k: string | null | undefined) => (!k || isUuid(k) ? null : cables.find((c) => c.key === k)?.label ?? k)
 
   const num = (s: string) => (s.trim() === '' ? null : Number(s))
   const bad = [...rows.flatMap((r) => [r.ft, r.rd, r.rdOut]), coil, coilIn, coilOut, ...Object.values(ends)].some((v) => v.trim() !== '' && !Number.isFinite(Number(v)))
@@ -102,7 +122,7 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
     const tailEntries = saveTails()
     const filled = rows.filter((r) => num(r.ft) !== null || num(r.rd) !== null || num(r.rdOut) !== null
       // At a splice, a cable added or changed is worth saving even before its marks are known.
-      || (kind === 'splice' && (r.key.startsWith('add') || (r.run != null && r.size !== r.run.cable_size))))
+      || (kind === 'splice' && ((r.key.startsWith('add') && r.key !== 'addfree') || (r.run != null && r.size !== r.run.cable_size))))
     // Cables taken off this splice: remove their entries.
     for (const k of gone) for (const e of entries.filter((e) => (e.cable_key ?? (e.run_id ? `run:${e.run_id}` : `size:${e.cable_size}`)) === k)) onDeleteEntry(e)
     const c = num(coil) ?? autoCoil()
@@ -205,14 +225,24 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
             <div key={r.key} className="entryrow">
               <div className="what">
                 {r.run && !isSplice ? <b>{r.size}</b> : (
-                  <select value={r.size} onChange={(e) => setRow(r.key, { size: e.target.value })} aria-label="Cable size">
+                  <select value={r.size} onChange={(e) => setRow(r.key, r.auto ? { size: e.target.value, ck: newName(e.target.value, rows.filter((x) => x.key !== r.key)) } : { size: e.target.value })} aria-label="Cable size">
                     {[...new Set([r.size, ...sizes, ...CABLE_SIZES, 'Tail'])].filter(Boolean).map((s) => <option key={s}>{s}</option>)}
                   </select>
                 )}
+                {r.key.startsWith('add') && (
+                  <select value={r.ck ?? ''} aria-label="Which cable" title="Pick the same cable name at every pole it passes"
+                    onChange={(e) => setRow(r.key, e.target.value === '__new' ? { ck: newName(r.size, rows.filter((x) => x.key !== r.key)), auto: true } : { ck: e.target.value, auto: false, size: cables.find((c) => c.key === e.target.value)?.size ?? r.size })}>
+                    <option value={r.ck ?? ''}>{cableName(r.ck) ?? r.ck}{r.auto ? ' (new)' : ''}</option>
+                    {cables.filter((c) => c.key !== r.ck && !rows.some((x) => x.ck === c.key)).sort((a, b) => (a.size === r.size ? 0 : 1) - (b.size === r.size ? 0 : 1) || a.label.localeCompare(b.label, undefined, { numeric: true }))
+                      .map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                    {!r.auto && <option value="__new">New cable</option>}
+                  </select>
+                )}
+                {r.key.startsWith('saved:') && cableName(r.ck) && <b className="small">{cableName(r.ck)}</b>}
                 <span className="muted">
                   {isSplice && r.run && r.size !== r.run.cable_size && <>changed from {r.run.cable_size} · </>}
-                  {isSplice && !r.run && r.key.startsWith('add') && 'added cable · '}
-                  {r.run ? `span${r.to ? ` to ${r.to}` : ''}` : isTerm ? 'tail footage' : 'footage placed'}
+                  {!r.run && r.key.startsWith('add') && r.key !== 'addfree' && 'added cable · '}
+                  {r.run ? `span${r.to ? ` to ${r.to}` : ''}` : isTerm ? 'tail footage' : r.ck ? 'same name at every pin it passes' : 'footage placed'}
                   {r.planned != null && <> · planned <b>{r.planned}'</b></>}
                 </span>
               </div>
@@ -224,24 +254,24 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
                   <input inputMode="decimal" value={r.rdOut} onChange={(e) => setRow(r.key, { rdOut: e.target.value })} placeholder={r.prevT != null ? String(r.prevT) : 'mark'} aria-label="Second sequential mark" />
                 </label>
               )}
-              <input inputMode="decimal" value={r.ft} onChange={(e) => setRow(r.key, { ft: e.target.value })}
-                placeholder={autoFt(r) != null ? String(autoFt(r)) : r.planned != null ? String(r.planned) : 'feet'} aria-label="Feet placed" />
+              {/* A named cable's footage comes from its tic marks at each pin, so there are no feet to type. */}
+              {!r.ck && <input inputMode="decimal" value={r.ft} onChange={(e) => setRow(r.key, { ft: e.target.value })}
+                placeholder={autoFt(r) != null ? String(autoFt(r)) : r.planned != null ? String(r.planned) : 'feet'} aria-label="Feet placed" />}
               {r.planned != null && !r.ft && autoFt(r) == null && (
                 <button type="button" className="small" onClick={() => setRow(r.key, { ft: String(r.planned) })}>= plan</button>
               )}
               {autoFt(r) != null && !r.ft && <span className="muted small">{autoFt(r)}' from {r.to} mark {other(r)}</span>}
-              {(r.key.startsWith('add') || r.key.startsWith('saved:')) && <button type="button" className="small" aria-label="Remove this cable"
+              {((r.key.startsWith('add') && r.key !== 'addfree') || r.key.startsWith('saved:')) && <button type="button" className="small" aria-label="Remove this cable"
                 onClick={() => {
-                  if (r.key.startsWith('saved:') && !confirm(`Take this ${r.size} cable off the splice? Its tic marks are deleted when you save.`)) return
+                  if (r.key.startsWith('saved:') && !confirm(`Take this ${r.size} cable off the ${isSplice ? 'splice' : 'pole'}? Its tic marks here are deleted when you save.`)) return
                   if (r.key.startsWith('saved:')) setGone((g) => [...g, r.key.slice(6)])
                   setRows((rs) => rs.filter((x) => x.key !== r.key))
                 }}>✕</button>}
             </div>
           ))}
-          {isSplice && (
-            <button type="button" className="small" onClick={() => setRows((rs) => [...rs, {
-              key: `add${Date.now()}`, run: null, size: sizes[0] ?? '96F', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '', ck: crypto.randomUUID(),
-            }])}>+ Add cable at this splice</button>
+          {!isTerm && (
+            <button type="button" className="small" onClick={() => setRows((rs) => [...rs,
+              { key: `add${Date.now()}`, run: null, planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '', ...nextCable(rs, sizes[0] ?? '144F') }])}>+ Add cable at this {isSplice ? 'splice' : 'pole'}</button>
           )}
           <div className="entryrow">
             <div className="what"><b>Coil / slack</b><span className="muted">IN and OUT marks</span></div>
