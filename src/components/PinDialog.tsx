@@ -8,16 +8,20 @@ export function rememberedCrew(fallback: string) {
   return localStorage.getItem('crew-name') || fallback
 }
 
+/** A terminal on the print, with its tail's start and end tic marks so far. */
+export type TermInfo = { loc: Loc; name: string; start: number | null; end: number | null }
+
 type Row = { key: string; run: Run | null; size: string; planned: number | null; to: string | null; toId: string | null; ft: string; rd: string; rdOut: string }
 
 /** The box a worker fills in at a pole or terminal: what was placed there, by which crew, on what day. */
-export default function PinDialog({ loc, name, runs, names, entries, readingAt, sizes, me, crewName, onSaveLoc, onDeleteLoc, onSaveEntries, onDeleteEntry, onClose }: {
+export default function PinDialog({ loc, name, runs, names, entries, readingAt, terminals = [], sizes, me, crewName, onSaveLoc, onDeleteLoc, onSaveEntries, onDeleteEntry, onClose }: {
   loc: Loc
   name: string
   runs: Run[]                         // runs on this page
   names: Map<string, string>          // location id -> display name
   entries: Entry[]                    // entries at this location
   readingAt: (locId: string, runId: string | null) => number | null  // latest sequential mark at another pin
+  terminals?: TermInfo[]              // every terminal on the print (for a splice: whose tails end here)
   sizes: string[]
   me: { id: string; name: string }
   crewName: string
@@ -37,6 +41,9 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
   const [callText, setCallText] = useState(loc.callout?.text ?? '')
   const [notes, setNotes] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
+  // Splice: the terminals whose tails end here, and the end tic mark typed for each.
+  const [tailIds, setTailIds] = useState(() => terminals.filter((t) => t.loc.callout?.ends_at === loc.id).map((t) => t.loc.id))
+  const [ends, setEnds] = useState<Record<string, string>>({})
 
   // One line per cable run that leaves this pole, with the planned span read off the print.
   const [rows, setRows] = useState<Row[]>(() => {
@@ -57,7 +64,7 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
   const setRow = (k: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)))
 
   const num = (s: string) => (s.trim() === '' ? null : Number(s))
-  const bad = [...rows.flatMap((r) => [r.ft, r.rd, r.rdOut]), coil, coilIn, coilOut].some((v) => v.trim() !== '' && !Number.isFinite(Number(v)))
+  const bad = [...rows.flatMap((r) => [r.ft, r.rd, r.rdOut]), coil, coilIn, coilOut, ...Object.values(ends)].some((v) => v.trim() !== '' && !Number.isFinite(Number(v)))
 
   // Span footage worked out from the sequential marks at both ends, when the other end has one.
   const other = (r: Row) => (r.toId ? readingAt(r.toId, r.run?.id ?? null) : null)
@@ -68,10 +75,14 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
     const typed = callText.trim() || null
     if (label !== (loc.label ?? '') || kind !== loc.kind || typed !== (loc.callout?.text ?? null))
       onSaveLoc({ ...loc, label: label.trim() || null, kind, callout: loc.callout || typed ? { ...(loc.callout ?? { dx: NaN, dy: NaN }), text: typed } : loc.callout })
+    if (bad) { setMsg('Footage and tic marks must be numbers.'); return }
+    const tailEntries = saveTails()
     const filled = rows.filter((r) => num(r.ft) !== null || num(r.rd) !== null || num(r.rdOut) !== null)
     const c = num(coil) ?? autoCoil()
-    if (!filled.length && c === null && num(coilIn) === null && num(coilOut) === null && !notes.trim()) { onClose(); return }
-    if (bad) { setMsg('Footage must be a number.'); return }
+    if (!filled.length && c === null && num(coilIn) === null && num(coilOut) === null && !notes.trim()) {
+      if (tailEntries.length) { localStorage.setItem('crew-name', crew.trim()); onSaveEntries(tailEntries) }
+      onClose(); return
+    }
     localStorage.setItem('crew-name', crew.trim())
     const base = {
       print_id: loc.print_id, location_id: loc.id, page: loc.page, work_date: date, crew_name: crew.trim() || null,
@@ -83,8 +94,31 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
       reading: num(r.rd), reading_out: num(r.rdOut),
       coil_in: i === 0 ? num(coilIn) : null, coil_out: i === 0 ? num(coilOut) : null,
     }))
-    onSaveEntries(list)
+    onSaveEntries([...list, ...tailEntries])
     onClose()
+  }
+
+  /** Link or unlink terminals to this splice, and build an entry for each end tic mark typed. */
+  function saveTails(): Entry[] {
+    if (kind !== 'splice') return []
+    for (const t of terminals) {
+      const want = tailIds.includes(t.loc.id), has = t.loc.callout?.ends_at === loc.id
+      if (want !== has) onSaveLoc({ ...t.loc, callout: { dx: NaN, dy: NaN, ...(t.loc.callout ?? {}), ends_at: want ? loc.id : null } })
+    }
+    const out: Entry[] = []
+    for (const id of tailIds) {
+      const t = terminals.find((x) => x.loc.id === id), end = num(ends[id] ?? '')
+      if (!t || end === null) continue
+      out.push({
+        id: crypto.randomUUID(), print_id: t.loc.print_id, location_id: t.loc.id, run_id: null, page: t.loc.page,
+        work_date: date, crew_name: crew.trim() || null, cable_size: 'Tail',
+        // The tail's length is counted once, on whichever end is entered second.
+        footage: t.start != null ? Math.abs(end - t.start) : null, coil: null, notes: null,
+        reading: null, reading_out: end, coil_in: null, coil_out: null,
+        author: me.id, author_name: me.name, created_at: new Date().toISOString(),
+      })
+    }
+    return out
   }
 
   const isTerm = kind === 'terminal'
@@ -106,7 +140,7 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
               {(Object.keys(KIND_NAME) as LocKind[]).map((k) => <option key={k} value={k}>{KIND_NAME[k]}</option>)}
             </select>
           </label>
-          <label>{isTerm ? 'Terminal ID' : 'Pole #'}
+          <label>{isTerm ? 'Terminal ID' : isSplice ? 'Splice at' : 'Pole #'}
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={isTerm ? 'e.g. F1' : 'e.g. P.14'} />
           </label>
           <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
@@ -150,6 +184,42 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
             <input inputMode="decimal" value={coil} onChange={(e) => setCoil(e.target.value)} placeholder={autoCoil() != null ? String(autoCoil()) : 'feet'} aria-label="Coil feet" />
           </div>
         </div>
+        {isSplice && (() => {
+          const linked = tailIds.map((id) => terminals.find((t) => t.loc.id === id)).filter((t): t is TermInfo => !!t)
+          const rest = terminals.filter((t) => !tailIds.includes(t.loc.id))
+            .sort((a, b) => (a.loc.page === loc.page ? 0 : 1) - (b.loc.page === loc.page ? 0 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+          return (
+            <div className="entryrows">
+              <b>Terminal tails ending here</b>
+              {!linked.length && <p className="muted small">Add each terminal whose tail runs back to this splice, then enter its end tic mark.</p>}
+              {linked.map((t) => {
+                const typed = num(ends[t.loc.id] ?? ''), end = typed ?? t.end
+                const len = end != null && t.start != null && Number.isFinite(end) ? Math.abs(end - t.start) : null
+                return (
+                  <div key={t.loc.id} className="entryrow">
+                    <div className="what">
+                      <b>{t.name}</b>
+                      <span className="muted">start {t.start ?? '—'}{len != null && <> · tail <b>{len.toLocaleString()}'</b></>}</span>
+                    </div>
+                    <label className="seq">End
+                      <input inputMode="decimal" value={ends[t.loc.id] ?? ''} placeholder={t.end != null ? String(t.end) : 'mark'} aria-label={`${t.name} end tic mark`}
+                        onChange={(e) => setEnds({ ...ends, [t.loc.id]: e.target.value })} />
+                    </label>
+                    <button type="button" className="small" aria-label={`Take ${t.name} off this splice`}
+                      onClick={() => setTailIds(tailIds.filter((x) => x !== t.loc.id))}>✕</button>
+                  </div>
+                )
+              })}
+              {rest.length > 0 && (
+                <select value="" onChange={(e) => e.target.value && setTailIds([...tailIds, e.target.value])} aria-label="Add a terminal">
+                  <option value="">+ Add a terminal that ends here</option>
+                  {rest.map((t) => <option key={t.loc.id} value={t.loc.id}>{t.name}{t.loc.page !== loc.page ? ` (page ${t.loc.page})` : ''}</option>)}
+                </select>
+              )}
+              {!terminals.length && <p className="muted small">No terminal pins on this print yet.</p>}
+            </div>
+          )
+        })()}
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" />
         <details className="calltext">
           <summary>Redline callout text <span className="muted small">{callText.trim() ? 'typed by hand' : 'filled in from the marks'}</span></summary>

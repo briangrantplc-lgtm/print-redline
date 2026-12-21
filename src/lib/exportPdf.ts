@@ -53,7 +53,7 @@ export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentPr
 
   for (let i = 0; i < pages.length; i++) {
     const onPage = redlines.filter((r) => r.page === i + 1 && !r.deleted)
-    const boxes = layoutPage(locs.filter((l) => l.page === i + 1), entries).map((c) => c.box)
+    const boxes = layoutPage(locs.filter((l) => l.page === i + 1), entries, null, locs).map((c) => c.box)
     if (!onPage.length && !boxes.length) continue
     const vp = (await doc.getPage(i + 1)).getViewport({ scale: 1 })
     const P = (p: Pt) => vp.convertToPdfPoint(p[0], p[1]) as [number, number]

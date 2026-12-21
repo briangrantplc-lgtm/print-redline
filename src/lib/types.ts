@@ -3,7 +3,7 @@ export type Job = { id: string; crew_id: string; name: string; job_number: strin
 export type Print = { id: string; job_id: string; file_name: string; storage_path: string; page_count: number | null }
 
 export type MarkKind = 'pen' | 'line' | 'arrow' | 'cloud' | 'strike' | 'text'
-export type Tool = 'pan' | MarkKind | 'pole' | 'terminal' | 'run' | 'teach'
+export type Tool = 'pan' | MarkKind | 'pole' | 'terminal' | 'splice' | 'run' | 'teach'
 export type Pt = [number, number]
 
 export type RedlineData =
@@ -41,7 +41,12 @@ export type Loc = {
 
 /** Placement of a pin's yellow callout box (offset from the pin) and any hand-typed text. */
 export type Offset = { dx: number; dy: number }
-export type Callout = Offset & { text?: string | null; coil?: Offset | null }
+export type Callout = Offset & {
+  text?: string | null
+  coil?: Offset | null    // slack coil IN/OUT box
+  tails?: Offset | null   // splice: box listing the terminal tails that end here
+  ends_at?: string | null // terminal: the splice pin its tail runs back to
+}
 
 export type RunPoint = { x: number; y: number; loc?: string }
 export type Run = {
