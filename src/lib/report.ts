@@ -88,7 +88,9 @@ export async function buildWorkbook(d: ReportData): Promise<Blob> {
     { header: 'Print', key: 'print', width: 28 }, { header: 'Page', key: 'page', width: 6 }, { header: 'Location', key: 'loc', width: 14 },
     { header: 'Type', key: 'kind', width: 10 }, { header: 'Cable size', key: 'size', width: 10 }, { header: 'Run', key: 'run', width: 16 },
     { header: 'Planned span (ft)', key: 'planned', width: 16 }, { header: 'Footage placed (ft)', key: 'footage', width: 18 },
-    { header: 'Coil (ft)', key: 'coil', width: 10 }, { header: 'Notes', key: 'notes', width: 30 },
+    { header: 'Coil (ft)', key: 'coil', width: 10 }, { header: 'Sequential mark', key: 'reading', width: 15 },
+    { header: 'Second mark (T.)', key: 'readingOut', width: 15 }, { header: 'Coil IN', key: 'coilIn', width: 10 },
+    { header: 'Coil OUT', key: 'coilOut', width: 10 }, { header: 'Notes', key: 'notes', width: 30 },
   ]
   const sorted = [...d.entries].sort((a, b) => a.work_date.localeCompare(b.work_date) || (a.crew_name ?? '').localeCompare(b.crew_name ?? ''))
   for (const e of sorted) {
@@ -102,7 +104,8 @@ export async function buildWorkbook(d: ReportData): Promise<Blob> {
     ws3.addRow({
       date: e.work_date, crew: e.crew_name ?? '', worker: e.author_name ?? '', print: prints.get(e.print_id)?.file_name ?? '',
       page: e.page, loc: l ? names.get(l.id) ?? l.label ?? '' : '', kind: l?.kind ?? '', size: e.cable_size ?? '', run: r ? r.label || r.cable_size : '',
-      planned, footage: e.footage, coil: e.coil, notes: e.notes ?? '',
+      planned, footage: e.footage, coil: e.coil, reading: e.reading ?? null, readingOut: e.reading_out ?? null,
+      coilIn: e.coil_in ?? null, coilOut: e.coil_out ?? null, notes: e.notes ?? '',
     })
   }
   head(ws3); totalRow(ws3, 'Total', ['K', 'L'])

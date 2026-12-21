@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { Change, Pt, Redline } from './types'
+import type { Change, Entry, Loc, Pt, Redline } from './types'
+import { CALLOUT, layoutPage } from './callouts'
 import { STROKE, arrowHead, bbox, rectOf } from './shapes'
 import { changeLabel } from '../components/ChangeDialog'
 
@@ -42,7 +43,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
  * then append a change-log page so the PDF stands on its own.
  */
 export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentProxy, redlines: Redline[],
-  changes: Change[], numbers: Map<string, number>, meta: Meta): Promise<Blob> {
+  changes: Change[], numbers: Map<string, number>, locs: Loc[], entries: Entry[], meta: Meta): Promise<Blob> {
   const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = await import('pdf-lib')
   const pdf = await PDFDocument.load(original, { ignoreEncryption: true })
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
@@ -52,7 +53,8 @@ export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentPr
 
   for (let i = 0; i < pages.length; i++) {
     const onPage = redlines.filter((r) => r.page === i + 1 && !r.deleted)
-    if (!onPage.length) continue
+    const boxes = layoutPage(locs.filter((l) => l.page === i + 1), entries).map((c) => c.box)
+    if (!onPage.length && !boxes.length) continue
     const vp = (await doc.getPage(i + 1)).getViewport({ scale: 1 })
     const P = (p: Pt) => vp.convertToPdfPoint(p[0], p[1]) as [number, number]
     const page = pages[i]
@@ -61,6 +63,19 @@ export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentPr
     const stroke = (pts: Pt[], color: string, w: number) =>
       page.drawSvgPath(path(pts), { x: 0, y: 0, borderColor: rgb(...hex(color)), borderWidth: w, borderLineCap: LineCapStyle.Round })
     const angleOf = (p: Pt) => { const a = P(p), b = P([p[0] + 1, p[1]]); return Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI }
+
+    // As-built callouts: yellow box, black text, orange leader with an open arrow at the pin.
+    const leader = rgb(...hex(CALLOUT.leader))
+    for (const b of boxes) {
+      page.drawSvgPath(path(b.leader), { x: 0, y: 0, borderColor: leader, borderWidth: CALLOUT.leaderW })
+      page.drawSvgPath(path(b.arrow), { x: 0, y: 0, borderColor: leader, borderWidth: CALLOUT.leaderW })
+      page.drawSvgPath(path([[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]], true), { x: 0, y: 0, color: rgb(...hex(CALLOUT.fill)), borderWidth: 0 })
+      b.lines.forEach((t, k) => {
+        const at: Pt = [b.x0 + CALLOUT.pad + 1, b.y0 + CALLOUT.pad + CALLOUT.line * k + CALLOUT.font * 0.9]
+        const [x, y] = P(at)
+        page.drawText(safe(t), { x, y, size: CALLOUT.font, font, color: rgb(...hex(CALLOUT.text)), rotate: degrees(angleOf(at)) })
+      })
+    }
 
     for (const r of onPage) {
       const d = r.data as any
