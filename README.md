@@ -6,10 +6,16 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 - Upload a print (multi-page PDF) to a job. Everyone on the crew sees it.
 - Redline with pen, line, arrow, revision cloud, strike-out and text (red by default).
 - Markups sync live between crew members and queue up when offline.
+- **Footage mode** (toggle at the top of the viewer):
+  - **Teach** a symbol: drag a box around one pole (or terminal) symbol and name it. The app finds that shape on every page (any 90° rotation) and drops a pin on each one. Taught symbols are saved for the whole crew and reused on future prints.
+  - **Read print** pulls what it can from the PDF's text: span footage labels (e.g. `112'`), cable sizes (`144F`, `48F`…) and the material list (`2400' OF 144F FIBER CABLE…`).
+  - **Cable run**: tap poles along a cable, then Finish and pick its size. Planned span footages are read from the labels along the run.
+  - Tap any **pole/terminal pin** to enter footage placed, coil, date and crew. Spans show the planned footage with a one-tap "= plan".
+  - **Report**: totals by crew and date and by cable size (planned vs placed), with an Excel download.
 
 ## Setup
 
-1. In Supabase, open **SQL Editor → New query**, paste `supabase/migrations/0001_init.sql`, and run it.
+1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, `0003`…), and run it.
 2. Copy `.env.example` to `.env` and fill in the Project URL and anon public key.
 3. `npm install` then `npm run dev`.
 
@@ -17,5 +23,5 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 
 1. Shared jobs and crew sign-in ✔
 2. Redlining viewer ✔ (first version)
-3. Change log that feeds the as-built spreadsheet
+3. Footage tracking by pole/terminal, crew and date, with Excel export ✔
 4. Export redlined PDF and Excel

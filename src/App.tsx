@@ -28,7 +28,7 @@ export default function App() {
 
   const me = { id: session.user.id, name: (session.user.user_metadata?.name as string) || session.user.email || 'Me' }
 
-  if (view.at === 'print') return <Viewer print={view.print} job={view.job} me={me} onBack={() => setView({ at: 'jobs', crew: view.crew })} />
+  if (view.at === 'print') return <Viewer print={view.print} job={view.job} crewName={view.crew.name} me={me} onBack={() => setView({ at: 'jobs', crew: view.crew })} />
 
   return (
     <div className="app">
