@@ -8,6 +8,9 @@ import type { Entry, Loc, Run } from './types'
  *  - Tails: each terminal = |end tic at the splice - starting tic at the terminal|.
  *  - Coils: |OUT - IN| at each pin (shown separately; not added to cable).
  * A span with no marks at both ends falls back to feet typed by hand for that span.
+ *  - Cables added at a pole or splice (not a drawn run) are tied together across pins by their cable name
+ *    (entries.cable_key). Their marks are put in order and each gap between neighbours is a span, so the
+ *    cable's footage is its highest mark minus its lowest, splice P./T. slack included.
  */
 
 export type Who = { date: string; crew: string; worker: string }
@@ -31,8 +34,10 @@ const later = (a: Entry | null, b: Entry | null) => (!a ? b : !b ? a : stamp(a) 
 export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep: (w: Who) => boolean = () => true): Footage {
   const inc = (w: Who | null, ft: number | null) => (w && ft && keep(w) ? ft : 0)
   const live = entries.filter((e) => !e.deleted)
+  // Entries for a named cable belong to that cable only, not to whatever drawn run passes the pin.
+  const runLive = live.filter((e) => !e.cable_key)
   const byLoc = new Map<string, Entry[]>()
-  for (const e of live) if (e.location_id) byLoc.set(e.location_id, [...(byLoc.get(e.location_id) ?? []), e])
+  for (const e of runLive) if (e.location_id) byLoc.set(e.location_id, [...(byLoc.get(e.location_id) ?? []), e])
   const locMap = new Map(locs.map((l) => [l.id, l]))
 
   /** The mark for a run at a pin: this run's entry first, then one for the same cable size, then any. */
@@ -75,6 +80,34 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
     }
   })
 
+  // Named cables: every tic mark the cable has, at any pin, in order of the marks.
+  const named = new Map<string, Entry[]>()
+  for (const e of live) if (e.cable_key && e.location_id) { const k = `${e.print_id}|${e.cable_key}`; named.set(k, [...(named.get(k) ?? []), e]) }
+  for (const [k, list] of named) {
+    const perLoc = new Map<string, Entry[]>()
+    for (const e of list) perLoc.set(e.location_id!, [...(perLoc.get(e.location_id!) ?? []), e])
+    const pts: { loc: Loc | null; mark: number; e: Entry }[] = []
+    for (const [locId, here] of perLoc) {
+      const loc = locMap.get(locId) ?? null
+      if (loc?.deleted) continue
+      const p = newest(here.filter((e) => e.reading != null)), t = newest(here.filter((e) => e.reading_out != null))
+      if (p) pts.push({ loc, mark: p.reading!, e: p })
+      if (t) pts.push({ loc, mark: t.reading_out!, e: t })
+    }
+    if (!pts.length) continue
+    pts.sort((a, b) => a.mark - b.mark)
+    const last = newest(list)!
+    const key = k.slice(k.indexOf('|') + 1)
+    const run: Run = { id: `cable:${k}`, print_id: last.print_id, page: pts[0].loc?.page ?? last.page, cable_size: last.cable_size || '(no size)',
+      label: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(key) ? null : key, points: [], spans: [], planned_ft: null }
+    const spans: SpanCalc[] = []
+    for (let i = 0; i < pts.length - 1; i++) {
+      const A = pts[i], B = pts[i + 1]
+      spans.push({ run, a: A.loc, b: B.loc, markA: A.mark, markB: B.mark, ft: B.mark - A.mark, planned: null, how: 'marks', who: who(later(A.e, B.e)) })
+    }
+    runCalcs.push({ run, spans, placed: spans.reduce((t, s) => t + inc(s.who, s.ft), 0), planned: 0, start: pts[0].mark, end: pts[pts.length - 1].mark })
+  }
+
   const tails: TailCalc[] = locs.filter((l) => l.kind === 'terminal' && !l.deleted).map((term) => {
     const here = byLoc.get(term.id) ?? []
     const s = newest(here.filter((e) => e.reading != null)), e = newest(here.filter((x) => x.reading_out != null))
@@ -85,7 +118,7 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
 
   const coils: CoilCalc[] = []
   for (const l of locs.filter((x) => !x.deleted)) {
-    const e = newest((byLoc.get(l.id) ?? []).filter((x) => (x.coil_in != null && x.coil_out != null) || x.coil != null))
+    const e = newest(live.filter((x) => x.location_id === l.id && ((x.coil_in != null && x.coil_out != null) || x.coil != null)))
     if (!e) continue
     const ft = e.coil_in != null && e.coil_out != null ? Math.abs(e.coil_out - e.coil_in) : Number(e.coil) || 0
     if (ft) coils.push({ loc: l, coilIn: e.coil_in ?? null, coilOut: e.coil_out ?? null, ft, who: who(e) })
