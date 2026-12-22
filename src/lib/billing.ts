@@ -1,8 +1,10 @@
 import type { Workbook, Worksheet, Cell } from 'exceljs'
 import { supabase } from './supabase'
-import { computeFootage, type Who } from './footage'
+import type { Who } from './footage'
+import { weekStart } from './dates'
+import { replayWork, type Finished } from './ledger'
 import type { ReportData } from './report'
-import type { TermType } from './types'
+import { TERM_TYPE_NAME, type TermType } from './types'
 
 /**
  * Weekly billing: turns finished cable runs and terminals into billing codes by day, and fills in the
@@ -20,35 +22,59 @@ export const BILL_CODES = {
 export const FREE_TAIL_FT = 25
 
 export type BillLine = {
+  id: string  // the terminal or cable run
   date: string; crew: string; type: 'Cable' | 'Terminal'; item: string; print: string; page: number
   code: string | null; qty: number; note?: string
 }
+/** Billed after its own week locked: a change to earlier work (old and new), or work typed in late (no old). */
+export type BillChange = { date: string; crew: string; type: 'Cable' | 'Terminal'; item: string; print: string; page: number; first: string
+  was: Finished | null; now: Finished | null }
 
-/** One line per cable run per day and crew, and the lines for each terminal, on the day it was finished. */
-export function billingLines(d: ReportData, names: Map<string, string>, keep: (w: Who) => boolean = () => true): BillLine[] {
-  const f = computeFootage(d.runs, d.locs, d.entries, keep)
+/** "250' Secondary", or "not finished". */
+export const finished = (x: Finished | null, cable = false) =>
+  x ? `${x.ft}'${cable ? '' : ` ${x.type ? TERM_TYPE_NAME[x.type] : 'type not set'}`}` : 'not finished'
+
+/**
+ * One line per cable run per day and crew, and the lines for each terminal, on the day it was first finished.
+ * Whatever happens after a week has locked adds only the difference, on the day it happens (see ledger.ts).
+ */
+export function billing(d: ReportData, names: Map<string, string>, keep: (w: Who) => boolean = () => true): { lines: BillLine[]; changes: BillChange[] } {
   const file = new Map(d.prints.map((p) => [p.id, p.file_name]))
-  const out: BillLine[] = []
-  for (const r of f.runs) {
-    const days = new Map<string, BillLine>()
-    for (const s of r.spans) {
-      if (!s.who || !s.ft || !keep(s.who)) continue
-      const k = `${s.who.date}|${s.who.crew}`
-      const line = days.get(k) ?? { date: s.who.date, crew: s.who.crew, type: 'Cable' as const,
-        item: [r.run.cable_size, r.run.label].filter(Boolean).join(' · '), print: file.get(r.run.print_id) ?? '', page: r.run.page, code: BILL_CODES.cable, qty: 0 }
-      line.qty += s.ft
-      days.set(k, line)
+  const lines: BillLine[] = [], changes: BillChange[] = [], cable = new Map<string, BillLine>()
+  const round = (n: number) => Math.round(n * 100) / 100
+  /** Units of each code for a terminal as it stands. */
+  const units = (x: Finished | null): Record<string, number> => (!x?.type ? {}
+    : { [BILL_CODES.install]: 1, [BILL_CODES.tail[x.type]]: Math.max(0, x.ft - FREE_TAIL_FT) })
+
+  for (const w of replayWork(d.history)) {
+    if (!keep(w.who)) continue
+    const on = (w.term ?? w.run)!, isCable = !w.term
+    const span = w.from && w.to ? `${names.get(w.from.id) ?? w.from.label ?? ''} to ${names.get(w.to.id) ?? w.to.label ?? ''}` : ''
+    const base = { id: on.id, date: w.who.date, crew: w.who.crew, type: isCable ? 'Cable' as const : 'Terminal' as const, print: file.get(on.print_id) ?? '', page: on.page,
+      item: w.term ? names.get(w.term.id) ?? w.term.label ?? '' : [w.run!.cable_size, w.run!.label].filter(Boolean).join(' · ') }
+    const why = !w.change ? '' : !w.was ? `Added after its week was billed, work dated ${w.first.date}`
+      : `Changed after its week was billed: ${isCable && span ? `${span}, ` : ''}${finished(w.was, isCable)} is now ${finished(w.now, isCable)}, first finished ${w.first.date}`
+    if (w.change) changes.push({ ...base, item: span ? `${base.item} (${span})` : base.item, first: w.first.date, was: w.was, now: w.now })
+
+    if (isCable) {
+      const qty = round((w.now?.ft ?? 0) - (w.was?.ft ?? 0))
+      if (!qty) continue
+      if (w.change) { lines.push({ ...base, code: BILL_CODES.cable, qty, note: why }); continue }
+      const k = `${w.run!.id}|${base.date}|${base.crew}`, line = cable.get(k)
+      if (line) line.qty = round(line.qty + qty)
+      else { const l = { ...base, code: BILL_CODES.cable, qty }; cable.set(k, l); lines.push(l) }
+      continue
     }
-    out.push(...days.values())
+    if (w.now && !w.now.type && !w.was) { lines.push({ ...base, code: null, qty: w.now.ft, note: 'Not billed: mark this terminal Primary or Secondary' }); continue }
+    const was = units(w.was), now = units(w.now)
+    for (const code of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      const qty = round((now[code] ?? 0) - (was[code] ?? 0))
+      const tail = code !== BILL_CODES.install && w.now ? `${w.now.ft}' tail, less the first ${FREE_TAIL_FT}'` : ''
+      if (qty) lines.push({ ...base, code, qty, note: [w.was ? '' : tail, why].filter(Boolean).join('. ') || undefined })
+    }
   }
-  for (const t of f.tails) {
-    if (!t.who || t.ft == null || !keep(t.who)) continue
-    const base = { date: t.who.date, crew: t.who.crew, type: 'Terminal' as const, item: names.get(t.term.id) ?? t.term.label ?? '', print: file.get(t.term.print_id) ?? '', page: t.term.page }
-    if (!t.type) { out.push({ ...base, code: null, qty: t.ft, note: 'Not billed: mark this terminal Primary or Secondary' }); continue }
-    out.push({ ...base, code: BILL_CODES.install, qty: 1 })
-    if (t.ft > FREE_TAIL_FT) out.push({ ...base, code: BILL_CODES.tail[t.type], qty: t.ft - FREE_TAIL_FT, note: `${t.ft}' tail, less the first ${FREE_TAIL_FT}'` })
-  }
-  return out.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.item.localeCompare(b.item, undefined, { numeric: true }))
+  const order = (a: BillLine | BillChange, b: BillLine | BillChange) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.item.localeCompare(b.item, undefined, { numeric: true })
+  return { lines: lines.sort(order), changes: changes.sort(order) }
 }
 
 export type DayTotal = { date: string; code: string; qty: number }
@@ -59,22 +85,10 @@ export function dayTotals(lines: BillLine[]): DayTotal[] {
     if (!l.code) continue
     const k = `${l.date}|${l.code}`
     const t = m.get(k) ?? { date: l.date, code: l.code, qty: 0 }
-    t.qty += l.qty
+    t.qty = Math.round((t.qty + l.qty) * 100) / 100
     m.set(k, t)
   }
-  return [...m.values()]
-}
-
-/** YYYY-MM-DD of the Monday that starts this date's week, moved by whole weeks. */
-export function monday(date: string, weeks = 0): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + weeks * 7)
-  return d.toISOString().slice(0, 10)
-}
-export function addDays(date: string, n: number): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
+  return [...m.values()].filter((t) => t.qty)
 }
 
 // ---- the template file -------------------------------------------------------------------------
@@ -159,7 +173,7 @@ export function fillBilling(wb: Workbook, lines: BillLine[]) {
 
   const totals = dayTotals(lines)
   const byWeek = new Map<string, string[]>()
-  for (const date of [...new Set(totals.map((t) => t.date))].sort()) byWeek.set(monday(date), [...(byWeek.get(monday(date)) ?? []), date])
+  for (const date of [...new Set(totals.map((t) => t.date))].sort()) byWeek.set(weekStart(date), [...(byWeek.get(weekStart(date)) ?? []), date])
   // Six day blocks to a sheet: a seven-day week runs onto the next sheet.
   const perSheet = BLOCK_COLS.length * BLOCK_ROWS.length
   const pages: string[][] = []

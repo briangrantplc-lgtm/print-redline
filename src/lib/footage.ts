@@ -7,6 +7,8 @@ import type { Entry, Loc, Run, TermType } from './types'
  *    mark, falling back to P. when there is no T.
  *  - Tails: each terminal = |end tic at the splice - starting tic at the terminal|.
  *  - Coils: |OUT - IN| at each pin (shown separately; not added to cable).
+ * Feet always come from the latest marks. The day and crew are the ones that first finished the span or tail, so
+ * correcting a mark later doesn't move the work to another day.
  * A span with no marks at both ends falls back to feet typed by hand for that span.
  *  - Cables added at a pole or splice (not a drawn run) are tied together across pins by their cable name
  *    (entries.cable_key). Their marks are put in order and each gap between neighbours is a span, so the
@@ -14,9 +16,9 @@ import type { Entry, Loc, Run, TermType } from './types'
  */
 
 export type Who = { date: string; crew: string; worker: string }
-export type SpanCalc = { run: Run; a: Loc | null; b: Loc | null; markA: number | null; markB: number | null; ft: number | null; planned: number | null; how: 'marks' | 'typed' | null; who: Who | null }
+export type SpanCalc = { run: Run; a: Loc | null; b: Loc | null; markA: number | null; markB: number | null; ft: number | null; planned: number | null; how: 'marks' | 'typed' | null; who: Who | null; used: Entry[] }
 export type RunCalc = { run: Run; spans: SpanCalc[]; placed: number; planned: number; start: number | null; end: number | null }
-export type TailCalc = { term: Loc; type: TermType | null; splice: Loc | null; start: number | null; end: number | null; ft: number | null; who: Who | null }
+export type TailCalc = { term: Loc; type: TermType | null; splice: Loc | null; start: number | null; end: number | null; ft: number | null; who: Who | null; used: Entry[] }
 export type CoilCalc = { loc: Loc; coilIn: number | null; coilOut: number | null; ft: number; who: Who | null }
 export type SizeTotal = { size: string; planned: number; placed: number; coil: number }
 export type Footage = {
@@ -27,6 +29,7 @@ export type Footage = {
 
 const stamp = (e: Entry) => e.work_date + (e.created_at ?? '')
 const newest = (list: Entry[]) => list.reduce<Entry | null>((m, e) => (!m || stamp(e) > stamp(m) ? e : m), null)
+const oldest = (list: Entry[]) => list.reduce<Entry | null>((m, e) => (!m || stamp(e) < stamp(m) ? e : m), null)
 const who = (e: Entry | null): Who | null => (e ? { date: e.work_date, crew: e.crew_name || '(no crew)', worker: e.author_name || 'Unknown' } : null)
 const later = (a: Entry | null, b: Entry | null) => (!a ? b : !b ? a : stamp(a) > stamp(b) ? a : b)
 
@@ -41,37 +44,40 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
   const locMap = new Map(locs.map((l) => [l.id, l]))
 
   /** The mark for a run at a pin: this run's entry first, then one for the same cable size, then any. */
-  function markAt(locId: string | undefined, run: Run, side: 'in' | 'out'): { mark: number; e: Entry } | null {
+  function markAt(locId: string | undefined, run: Run, side: 'in' | 'out'): { mark: number; e: Entry; first: Entry } | null {
     if (!locId) return null
     const here = byLoc.get(locId) ?? []
     const loc = locMap.get(locId)
     const useT = loc?.kind === 'splice' && side === 'out'
     const val = (e: Entry) => (useT ? e.reading_out ?? e.reading : e.reading) ?? null
     for (const pick of [(e: Entry) => e.run_id === run.id, (e: Entry) => e.cable_size === run.cable_size, () => true]) {
-      const e = newest(here.filter((x) => val(x) != null && pick(x)))
-      if (e) return { mark: val(e)!, e }
+      const list = here.filter((x) => val(x) != null && pick(x)), e = newest(list)
+      if (e) return { mark: val(e)!, e, first: oldest(list)! }
     }
     return null
   }
   /** Feet typed by hand for a span (the entry at a pin covers the span after it; the last pin covers the one before). */
   function typedAt(locId: string | undefined, run: Run) {
     if (!locId) return null
-    return newest((byLoc.get(locId) ?? []).filter((e) => e.run_id === run.id && e.footage != null && e.reading == null && e.reading_out == null))
+    return newest((byLoc.get(locId) ?? []).filter((e) => e.run_id === run.id && typed(e)))
   }
+
+  const typed = (e: Entry) => e.footage != null && e.reading == null && e.reading_out == null
+  const firstTyped = (t: Entry) => oldest((byLoc.get(t.location_id!) ?? []).filter((e) => e.run_id === t.run_id && typed(e)))
 
   const runCalcs: RunCalc[] = runs.filter((r) => !r.deleted).map((run) => {
     const pts = run.points
     const spans: SpanCalc[] = []
     for (let k = 0; k < pts.length - 1; k++) {
       const A = markAt(pts[k].loc, run, 'out'), B = markAt(pts[k + 1].loc, run, 'in')
-      let ft: number | null = null, how: SpanCalc['how'] = null, w: Who | null = null
-      if (A && B) { ft = Math.abs(B.mark - A.mark); how = 'marks'; w = who(later(A.e, B.e)) }
+      let ft: number | null = null, how: SpanCalc['how'] = null, w: Who | null = null, used: Entry[] = []
+      if (A && B) { ft = Math.abs(B.mark - A.mark); how = 'marks'; w = who(later(A.first, B.first)); used = [A.e, B.e] }
       else {
         const t = typedAt(pts[k].loc, run) ?? (k + 1 === pts.length - 1 ? typedAt(pts[k + 1].loc, run) : null)
-        if (t) { ft = Number(t.footage); how = 'typed'; w = who(t) }
+        if (t) { ft = Number(t.footage); how = 'typed'; w = who(firstTyped(t)); used = [t] }
       }
       spans.push({ run, a: locMap.get(pts[k].loc ?? '') ?? null, b: locMap.get(pts[k + 1].loc ?? '') ?? null,
-        markA: A?.mark ?? null, markB: B?.mark ?? null, ft, planned: run.spans[k] ?? null, how, who: w })
+        markA: A?.mark ?? null, markB: B?.mark ?? null, ft, planned: run.spans[k] ?? null, how, who: w, used })
     }
     const marks = spans.flatMap((s) => [s.markA, s.markB])
     return {
@@ -86,13 +92,14 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
   for (const [k, list] of named) {
     const perLoc = new Map<string, Entry[]>()
     for (const e of list) perLoc.set(e.location_id!, [...(perLoc.get(e.location_id!) ?? []), e])
-    const pts: { loc: Loc | null; mark: number; e: Entry }[] = []
+    const pts: { loc: Loc | null; mark: number; e: Entry; first: Entry }[] = []
     for (const [locId, here] of perLoc) {
       const loc = locMap.get(locId) ?? null
       if (loc?.deleted) continue
-      const p = newest(here.filter((e) => e.reading != null)), t = newest(here.filter((e) => e.reading_out != null))
-      if (p) pts.push({ loc, mark: p.reading!, e: p })
-      if (t) pts.push({ loc, mark: t.reading_out!, e: t })
+      const ps = here.filter((e) => e.reading != null), ts = here.filter((e) => e.reading_out != null)
+      const p = newest(ps), t = newest(ts)
+      if (p) pts.push({ loc, mark: p.reading!, e: p, first: oldest(ps)! })
+      if (t) pts.push({ loc, mark: t.reading_out!, e: t, first: oldest(ts)! })
     }
     if (!pts.length) continue
     pts.sort((a, b) => a.mark - b.mark)
@@ -103,7 +110,7 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
     const spans: SpanCalc[] = []
     for (let i = 0; i < pts.length - 1; i++) {
       const A = pts[i], B = pts[i + 1]
-      spans.push({ run, a: A.loc, b: B.loc, markA: A.mark, markB: B.mark, ft: B.mark - A.mark, planned: null, how: 'marks', who: who(later(A.e, B.e)) })
+      spans.push({ run, a: A.loc, b: B.loc, markA: A.mark, markB: B.mark, ft: B.mark - A.mark, planned: null, how: 'marks', who: who(later(A.first, B.first)), used: [A.e, B.e] })
     }
     runCalcs.push({ run, spans, placed: spans.reduce((t, s) => t + inc(s.who, s.ft), 0), planned: 0, start: pts[0].mark, end: pts[pts.length - 1].mark })
   }
@@ -112,10 +119,11 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
     const here = byLoc.get(term.id) ?? []
     // Taken off its splice ("Doesn't end here" stores null): the old end mark no longer counts until a new one is entered.
     const off = term.callout?.ends_at === null
-    const s = newest(here.filter((e) => e.reading != null)), e = off ? null : newest(here.filter((x) => x.reading_out != null))
+    const ss = here.filter((e) => e.reading != null), es = off ? [] : here.filter((x) => x.reading_out != null)
+    const s = newest(ss), e = newest(es)
     const start = s?.reading ?? null, end = e?.reading_out ?? null
     return { term, type: term.callout?.term_type ?? null, splice: term.callout?.ends_at ? locMap.get(term.callout.ends_at) ?? null : null, start, end,
-      ft: start != null && end != null ? Math.abs(end - start) : null, who: start != null && end != null ? who(later(s, e)) : null }
+      ft: start != null && end != null ? Math.abs(end - start) : null, who: start != null && end != null ? who(later(oldest(ss), oldest(es))) : null, used: s && e ? [s, e] : [] }
   })
 
   const coils: CoilCalc[] = []
