@@ -152,15 +152,16 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
   }
   head(ws5); totalRow(ws5, 'Total', ['G'])
 
-  // Primary and secondary terminals are billed at different rates: count and tail feet of each.
+  // Primary and secondary terminals are billed at different rates: count and tail feet of each. Only terminals with
+  // feet on the tails sheet count (finished, inside the chosen dates), so the count and the feet always match up.
   const ws6 = wb.addWorksheet('Terminals by type')
-  ws6.columns = [{ header: 'Terminal type', key: 'type', width: 16 }, { header: 'Terminals', key: 'n', width: 12 }, { header: 'Tail length (ft)', key: 'len', width: 16 }]
+  ws6.columns = [{ header: 'Terminal type', key: 'type', width: 16 }, { header: 'Finished terminals', key: 'n', width: 18 }, { header: 'Tail length (ft)', key: 'len', width: 16 }]
   const types = ['Primary', 'Secondary', 'Not set']
   types.forEach((ty, i) => {
-    const r = i + 2, these = f.tails.filter((t) => (t.type ? TERM_TYPE_NAME[t.type] : 'Not set') === ty)
+    const r = i + 2, these = f.tails.filter((t) => (t.type ? TERM_TYPE_NAME[t.type] : 'Not set') === ty && t.ft != null && (!t.who || keep(t.who)))
     ws6.addRow({ type: ty,
-      n: { formula: `COUNTIF('Terminal tails'!J:J,A${r})`, result: these.length },
-      len: { formula: `SUMIF('Terminal tails'!J:J,A${r},'Terminal tails'!G:G)`, result: these.reduce((s, t) => s + (t.ft != null && (!t.who || keep(t.who)) ? t.ft : 0), 0) } })
+      n: { formula: `COUNTIFS('Terminal tails'!J:J,A${r},'Terminal tails'!G:G,">=0")`, result: these.length },
+      len: { formula: `SUMIF('Terminal tails'!J:J,A${r},'Terminal tails'!G:G)`, result: these.reduce((s, t) => s + t.ft!, 0) } })
   })
   head(ws6); totalRow(ws6, 'Total', ['B', 'C'])
 

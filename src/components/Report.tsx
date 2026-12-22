@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
-import { computeFootage, type Who } from '../lib/footage'
+import { computeFootage, type TailCalc, type Who } from '../lib/footage'
 import { addDays, billingLines, dayTotals, downloadTemplate, findTemplate, monday, uploadTemplate, type TemplateRef } from '../lib/billing'
 import { today } from './PinDialog'
 import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
@@ -102,6 +102,9 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
     load()
   }
 
+  // Terminals finished inside the chosen dates and crew: the ones whose feet are in the totals.
+  const counted = (t: TailCalc) => t.ft != null && (!t.who || keep(t.who))
+  const done = f?.tails.filter(counted) ?? []
   const total = f ? f.totals.cable + f.totals.tails : 0
 
   return (
@@ -175,12 +178,14 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
             </table>
 
             <b>Terminal tails</b>
-            {f.tails.length > 0 && <p className="muted small">{(['primary', 'secondary'] as const).map((ty) => `${f.tails.filter((t) => t.type === ty).length} ${TERM_TYPE_NAME[ty].toLowerCase()}`).join(' · ')}
-              {f.tails.some((t) => !t.type) && ` · ${f.tails.filter((t) => !t.type).length} not set`}</p>}
+            {f.tails.length > 0 && <p className="muted small">Finished: {(['primary', 'secondary', null] as const).map((ty) => {
+              const these = done.filter((t) => t.type === ty)
+              return ty || these.length ? `${these.length} ${ty ? TERM_TYPE_NAME[ty].toLowerCase() : 'not set'} (${ft(these.reduce((s, t) => s + t.ft!, 0))})` : ''
+            }).filter(Boolean).join(' · ')}</p>}
             <table className="tbl">
               <thead><tr><th>Terminal</th><th>Type</th><th>Splice</th><th>Start</th><th>End</th><th>Tail</th></tr></thead>
               <tbody>
-                {f.tails.map((t) => <tr key={t.term.id}><td>{nm(t.term)}</td><td>{t.type ? TERM_TYPE_NAME[t.type] : <span className="muted">not set</span>}</td><td>{nm(t.splice)}</td><td>{t.start ?? '—'}</td><td>{t.end ?? '—'}</td><td><b>{t.ft != null ? ft(t.ft) : '—'}</b></td></tr>)}
+                {f.tails.map((t) => <tr key={t.term.id}><td>{nm(t.term)}</td><td>{t.type ? TERM_TYPE_NAME[t.type] : <span className="muted">not set</span>}</td><td>{nm(t.splice)}</td><td>{t.start ?? '—'}</td><td>{t.end ?? '—'}</td><td>{counted(t) ? <b>{ft(t.ft!)}</b> : t.ft != null ? <span className="muted">not in this filter</span> : '—'}</td></tr>)}
                 {!f.tails.length && <tr><td colSpan={6} className="muted">No terminal pins yet.</td></tr>}
               </tbody>
             </table>
