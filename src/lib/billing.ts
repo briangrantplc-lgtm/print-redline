@@ -8,7 +8,7 @@ import type { TermType } from './types'
  * Weekly billing: turns finished cable runs and terminals into billing codes by day, and fills in the
  * crew's own billing template (one sheet per week, six day blocks per sheet, rates on "Sheet2").
  * The template holds pay rates, so it lives in storage that only the crew's
- * office people can open (0007_office_billing.sql), never in the app itself.
+ * admins can open (0007_admin_crew_roles.sql), never in the app itself.
  */
 
 export const BILL_CODES = {
@@ -82,14 +82,6 @@ export function addDays(date: string, n: number): string {
 export type TemplateRef = { path: string; name: string }
 const files = () => supabase.storage.from('billing')
 
-/** May this person see billing rates? The database enforces it; this only decides what to show. */
-export async function isOffice(crewId: string): Promise<boolean> {
-  const { data } = await supabase.auth.getSession()
-  const { data: m, error } = await supabase.from('crew_members').select('role').eq('crew_id', crewId).eq('user_id', data.session?.user.id ?? '').maybeSingle()
-  if (error) throw error
-  return m?.role === 'owner' || m?.role === 'office'
-}
-
 /** The crew's newest billing template, if one was uploaded. */
 export async function findTemplate(crewId: string): Promise<TemplateRef | null> {
   const { data, error } = await files().list(crewId, { limit: 1, sortBy: { column: 'name', order: 'desc' } })
@@ -104,7 +96,7 @@ export async function downloadTemplate(t: TemplateRef): Promise<ArrayBuffer> {
   return data.arrayBuffer()
 }
 
-/** Saves a new template for the crew's office. Older ones are kept; the newest is used. */
+/** Saves a new template for the crew's admins. Older ones are kept; the newest is used. */
 export async function uploadTemplate(crewId: string, file: File): Promise<TemplateRef> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()

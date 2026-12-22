@@ -4,6 +4,7 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 
 - Crews sign in, create or join a crew with an invite code, and add jobs.
 - Upload a print (multi-page PDF) to a job. Everyone on the crew sees it.
+- **Roles:** an **Admin** has everything (jobs, prints, reports, exports, billing, roles). **Crew** can only open prints and enter or change redlines, pins, runs and footage. Whoever creates the crew is always an admin, and admins assign the rest under **People and roles**. Enforced in the database by `0007_admin_crew_roles.sql`.
 - Redline with pen, line, arrow, revision cloud, strike-out and text (red by default).
 - Markups sync live between crew members and queue up when offline.
 - **Footage mode** (toggle at the top of the viewer):
@@ -12,7 +13,7 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
   - **Cable run**: tap poles along a cable, then Finish and pick its size. Planned span footages are read from the labels along the run.
   - Tap any **pole/terminal pin** to enter footage placed, coil, date and crew. Spans show the planned footage with a one-tap "= plan".
   - **Report**: totals by crew and date and by cable size (planned vs placed), with an Excel download.
-- **Weekly billing** (in the Report): upload the crew's billing template once. The Excel download then includes it, filled in by day from finished cable runs and terminals (codes are in `src/lib/billing.ts`). The template holds pay rates, so only office people can see it (the crew's owner picks them under **Office access**; needs migration `0007`), and it must not be committed here.
+- **Weekly billing** (in the Report): upload the crew's billing template once. The Excel download then includes it, filled in by day from finished cable runs and terminals (codes are in `src/lib/billing.ts`). The template holds pay rates, so only admins can see it, and it must not be committed here.
 
 ## Setup
 

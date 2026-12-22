@@ -1,39 +1,45 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import type { Role } from '../lib/roles'
 
-type Member = { user_id: string; display_name: string | null; role: 'owner' | 'office' | 'member' }
+type Member = { user_id: string; display_name: string | null; role: Role }
 
-/** For the crew's owner: who is on the crew, and which of them are office people who may see billing rates. */
-export default function Members({ crewId }: { crewId: string }) {
+/** For admins: everyone on the crew and their role. */
+export default function Members({ crewId, meId }: { crewId: string; meId: string }) {
   const [members, setMembers] = useState<Member[]>([])
-  const [me, setMe] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
   useEffect(() => {
     let on = true
-    Promise.all([supabase.auth.getSession(), supabase.from('crew_members').select('user_id,display_name,role').eq('crew_id', crewId).order('joined_at')])
-      .then(([s, m]) => { if (on) { setMe(s.data.session?.user.id ?? null); setMembers((m.data ?? []) as Member[]) } })
+    supabase.from('crew_members').select('user_id,display_name,role').eq('crew_id', crewId).order('joined_at')
+      .then(({ data, error }) => { if (!on) return; if (error) setMsg(error.message); setMembers((data ?? []) as Member[]) })
     return () => { on = false }
   }, [crewId])
 
-  async function setOffice(m: Member, office: boolean) {
+  async function setRole(m: Member, role: Role) {
+    if (m.user_id === meId && !confirm('Switch yourself to Crew? You will lose reports and billing until another admin switches you back.')) return
     setMsg(null)
-    const { error } = await supabase.rpc('set_office', { c: crewId, member: m.user_id, office })
+    const { error } = await supabase.rpc('set_role', { c: crewId, member: m.user_id, new_role: role })
     if (error) return setMsg(error.message)
-    setMembers((list) => list.map((x) => (x.user_id === m.user_id ? { ...x, role: office ? 'office' : 'member' } : x)))
+    if (m.user_id === meId) return location.reload()
+    setMembers((list) => list.map((x) => (x.user_id === m.user_id ? { ...x, role } : x)))
   }
 
-  if (!members.some((m) => m.user_id === me && m.role === 'owner')) return null
   return (
     <details className="members">
-      <summary>Office access <span className="muted small">who can see billing and rates</span></summary>
+      <summary>People and roles ({members.length})</summary>
+      <p className="muted small"><b>Admin</b> has everything, including billing rates. <b>Crew</b> can only enter and change redlines and footage. New people start as Crew.</p>
       {members.map((m) => (
-        <label key={m.user_id} className="check">
-          <input type="checkbox" checked={m.role !== 'member'} disabled={m.role === 'owner'} onChange={(e) => setOffice(m, e.target.checked)} />
-          {m.display_name || 'No name'}{m.role === 'owner' && <span className="muted small">owner, always office</span>}
-        </label>
+        <div key={m.user_id} className="member">
+          <span className="grow">{m.display_name || 'No name'}{m.user_id === meId && <span className="muted small"> (you)</span>}</span>
+          {m.role === 'owner' ? <span className="muted small">Admin (created the crew)</span> : (
+            <select value={m.role} onChange={(e) => setRole(m, e.target.value as Role)} aria-label={`Role for ${m.display_name || 'No name'}`}>
+              <option value="admin">Admin</option>
+              <option value="crew">Crew</option>
+            </select>
+          )}
+        </div>
       ))}
-      {members.length === 1 && <p className="muted small">Nobody else has joined yet. New people join without office access.</p>}
       {msg && <p className="msg">{msg}</p>}
     </details>
   )

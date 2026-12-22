@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
 import type { Crew, Job, Print } from '../lib/types'
+import { useIsAdmin } from '../lib/roles'
 import Members from './Members'
 import Report from './Report'
 
-export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (p: Print, j: Job) => void }) {
+export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: string; onOpenPrint: (p: Print, j: Job) => void }) {
+  const admin = useIsAdmin(crew.id)
   const [jobs, setJobs] = useState<Job[]>([])
   const [prints, setPrints] = useState<Record<string, Print[]>>({})
   const [name, setName] = useState('')
@@ -53,25 +55,29 @@ export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (
 
   return (
     <div className="page">
-      <h2>{crew.name}</h2>
+      <h2>{crew.name}{admin !== null && <span className="role">{admin ? 'Admin' : 'Crew'}</span>}</h2>
+      {admin && <>
       <p className="muted">Share invite code <b>{crew.invite_code}</b> with your crew so they can join.</p>
-      <Members crewId={crew.id} />
+      <Members crewId={crew.id} meId={meId} />
       <form className="row" onSubmit={addJob}>
         <input placeholder="Job name (e.g. Clarks Summit)" value={name} onChange={(e) => setName(e.target.value)} required />
         <input placeholder="Job #" value={num} onChange={(e) => setNum(e.target.value)} style={{ maxWidth: 140 }} />
         <button>Add job</button>
       </form>
+      </>}
       {msg && <p className="msg">{msg}</p>}
       {jobs.map((j) => (
         <div key={j.id} className="card job">
           <div className="jobhead">
             <b>{j.name}</b>{j.job_number && <span className="muted"> #{j.job_number}</span>}
+            {admin && <>
             <button onClick={() => setReport(j)}>📊 Footage report</button>
             <label className="upload">
               {busy === j.id ? 'Uploading…' : 'Upload print (PDF)'}
               <input type="file" accept="application/pdf" hidden disabled={busy === j.id}
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(j, f); e.target.value = '' }} />
             </label>
+            </>}
           </div>
           <ul className="list">
             {(prints[j.id] ?? []).map((p) => (

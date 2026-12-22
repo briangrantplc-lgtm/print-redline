@@ -3,7 +3,8 @@ import type { Change } from '../lib/types'
 import { changeLabel } from './ChangeDialog'
 
 /** Every logged change on this print, with the two exports the office needs. */
-export default function ChangesPanel({ changes, numbers, onOpen, onExcel, onPdf, onClose }: {
+export default function ChangesPanel({ canExport, changes, numbers, onOpen, onExcel, onPdf, onClose }: {
+  canExport: boolean  // admins only
   changes: Change[]
   numbers: Map<string, number>
   onOpen: (c: Change) => void
@@ -23,10 +24,10 @@ export default function ChangesPanel({ changes, numbers, onOpen, onExcel, onPdf,
       <div className="sheetcard wide">
         <div className="mhead"><b>As-built changes ({changes.length})</b><span className="grow" />
           <button onClick={onClose} aria-label="Close">✕</button></div>
-        <div className="row">
+        {canExport && <div className="row">
           <button className="primary" disabled={!!busy} onClick={run('pdf', onPdf)}>{busy === 'pdf' ? 'Building PDF…' : '⬇ Redlined PDF'}</button>
           <button className="primary" disabled={!!busy} onClick={run('xlsx', onExcel)}>{busy === 'xlsx' ? 'Building…' : '⬇ Excel'}</button>
-        </div>
+        </div>}
         {err && <p className="msg">{err}</p>}
         {!sorted.length ? (
           <p className="muted">No changes logged yet. Select a markup (or draw one) and tap <b>Log change</b>.</p>
