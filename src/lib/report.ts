@@ -1,11 +1,14 @@
 import { TERM_TYPE_NAME, type Change, type Entry, type Loc, type Print, type Run } from './types'
 import { changeNumbers } from './changes'
 import { computeFootage, type Who } from './footage'
+import { billingLines, fillBilling } from './billing'
 
 export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[] }
 
 
 const KIND: Record<string, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
+
+const styleHead = (ws: any) => { ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB00000' } }; ws.views = [{ state: 'frozen', ySplit: 1 }] }
 
 /** Display names for pins: the pole/terminal number a worker typed, else "Pole <page>-<n>" numbered top to bottom. */
 export function locNames(locs: Loc[]): Map<string, string> {
@@ -19,12 +22,20 @@ export function locNames(locs: Loc[]): Map<string, string> {
   return m
 }
 
-/** Build the as-built footage workbook. Totals are live Excel formulas so edits in Excel still add up. */
-export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = () => true): Promise<Blob> {
+/**
+ * Build the as-built footage workbook. Totals are live Excel formulas so edits in Excel still add up.
+ * With a billing template, its week sheets come first, filled in by day from the same footage.
+ */
+export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = () => true, template?: ArrayBuffer | null): Promise<Blob> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
+  if (template) {
+    await wb.xlsx.load(template)
+    fillBilling(wb, billingLines(d, locNames(d.locs.filter((l) => !l.deleted)), keep))
+    wb.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: 'visible' }]
+  }
   wb.creator = 'Print Redline'
-  const head = (ws: any) => { ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB00000' } }; ws.views = [{ state: 'frozen', ySplit: 1 }] }
+  const head = styleHead
   const totalRow = (ws: any, label: string, cols: string[]) => {
     const last = ws.rowCount
     const r = ws.addRow([])
@@ -154,6 +165,8 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
   head(ws6); totalRow(ws6, 'Total', ['B', 'C'])
 
   if (d.changes?.length) addChangesSheet(wb, d.changes, d.prints)
+  const detail = template && wb.getWorksheet('Billing detail')
+  if (detail) styleHead(detail)
 
   const buf = await wb.xlsx.writeBuffer()
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })

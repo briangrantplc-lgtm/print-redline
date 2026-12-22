@@ -39,7 +39,7 @@ export default function App() {
         <button onClick={() => supabase.auth.signOut()}>Sign out</button>
       </header>
       {view.at === 'crews' && <Crews onOpen={(crew) => setView({ at: 'jobs', crew })} />}
-      {view.at === 'jobs' && <Jobs crew={view.crew} onOpenPrint={(print, job) => setView({ at: 'print', crew: view.crew, job, print })} />}
+      {view.at === 'jobs' && <Jobs crew={view.crew} meId={me.id} onOpenPrint={(print, job) => setView({ at: 'print', crew: view.crew, job, print })} />}
     </div>
   )
 }

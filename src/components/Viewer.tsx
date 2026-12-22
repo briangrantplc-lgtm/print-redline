@@ -4,6 +4,7 @@ import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
 import { useRedlines } from '../lib/sync'
 import { useSynced } from '../lib/synced'
+import { useIsAdmin } from '../lib/roles'
 import { SYMBOL_SCALE, findSymbol, makeTemplate, nearest, onText, readPage, renderInk, spanFeet, templatePreview, type Bitmap, type PageRead, type Template } from '../lib/printread'
 import type { Change, Entry, Job, Loc, LocKind, Print, Pt, Redline, Run, RunPoint, Symbol, Tool } from '../lib/types'
 import Shape from './Shape'
@@ -47,6 +48,7 @@ type Draft = Omit<Redline, 'id' | 'print_id'> | null
 export default function Viewer({ print, job, crewName, me, onBack }: {
   print: Print; job: Job; crewName: string; me: { id: string; name: string }; onBack: () => void
 }) {
+  const admin = useIsAdmin(job.crew_id)
   const [mode, setMode] = useState<'markup' | 'footage'>(() => (localStorage.getItem('viewer-mode') as 'footage') || 'markup')
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -644,7 +646,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         {tool === 'teach' && <span className="hint">Drag a box around one symbol</span>}
         {(tool === 'pole' || tool === 'terminal' || tool === 'splice') && <span className="hint">Tap the print to add a pin</span>}
         <button className="tool" onClick={() => { setPanel('read'); readAllText() }}><span>🔎</span><small>Read print</small></button>
-        <button className="tool" onClick={() => setPanel('report')}><span>📊</span><small>Report</small></button>
+        {admin && <button className="tool" onClick={() => setPanel('report')}><span>📊</span><small>Report</small></button>}
       </div>
       ) : (
       <div className="tools">
@@ -707,9 +709,9 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
           onFind={() => findAll()} onDeleteSymbol={(sy) => symbols.remove(sy)} onTeach={() => { setPanel(null); setTool('teach') }}
           onClose={() => { setPanel(null); setFind((f) => ({ ...f, result: null })) }} />
       )}
-      {panel === 'report' && <Report job={job} onClose={() => setPanel(null)} />}
+      {panel === 'report' && admin && <Report job={job} onClose={() => setPanel(null)} />}
       {panel === 'changes' && (
-        <ChangesPanel changes={changes.rows} numbers={numbers} onOpen={openFromList} onExcel={exportExcel} onPdf={exportPdf} onClose={() => setPanel(null)} />
+        <ChangesPanel canExport={!!admin} changes={changes.rows} numbers={numbers} onOpen={openFromList} onExcel={exportExcel} onPdf={exportPdf} onClose={() => setPanel(null)} />
       )}
       {openChange && (
         <ChangeDialog key={openChange.c.id} change={openChange.c} num={openChange.isNew ? null : numbers.get(openChange.c.id) ?? null}

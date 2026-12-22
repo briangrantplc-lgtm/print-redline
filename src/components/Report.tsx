@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type Who } from '../lib/footage'
+import { addDays, billingLines, dayTotals, downloadTemplate, findTemplate, monday, uploadTemplate, type TemplateRef } from '../lib/billing'
+import { today } from './PinDialog'
 import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
 
 const ft = (n: number) => `${Math.round(n).toLocaleString()}'`
 
 /**
  * Footage for a whole job, worked out live from the latest tic marks: cable per run and size,
- * terminal tails, and coils. Updates as the crew enters marks; nothing is a running total.
+ * terminal tails, and coils. For admins: it includes billing. Updates as the crew enters marks; nothing is a running total.
  */
 export default function Report({ job, onClose }: { job: Job; onClose: () => void }) {
   const [data, setData] = useState<ReportData | null>(null)
@@ -18,7 +20,11 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   const [crew, setCrew] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
+  const [template, setTemplate] = useState<TemplateRef | null | undefined>(undefined)  // undefined: still looking
   const ids = useRef<string[]>([])
+
+
+  useEffect(() => { findTemplate(job.crew_id).then(setTemplate, (e) => { setTemplate(null); setErr(`Billing template: ${(e as Error).message}`) }) }, [job.crew_id])
 
   const load = useCallback(async () => {
     const { data: prints, error } = await supabase.from('prints').select('*').eq('job_id', job.id)
@@ -56,15 +62,28 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   const names = useMemo(() => locNames((data?.locs ?? []).filter((l) => !l.deleted)), [data])
   const nm = (l: Loc | null) => (l ? names.get(l.id) ?? l.label ?? '' : '—')
 
+  const bill = useMemo(() => (data ? billingLines(data, names, keep) : []), [data, names, keep])
+  const billDays = useMemo(() => dayTotals(bill), [bill])
+  const unbilled = bill.filter((l) => !l.code)
+  const week = (n: number) => { const m = monday(today(), n); setFrom(m); setTo(addDays(m, 6)) }
+
+  async function saveTemplate(file: File) {
+    setBusy(true); setErr(null); setMsg(null)
+    try {
+      setTemplate(await uploadTemplate(job.crew_id, file))
+      setMsg('Billing template saved for the admins. The spreadsheet now includes your billing sheets.')
+    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+
   async function download() {
     if (!data) return
-    setBusy(true)
+    setBusy(true); setErr(null)
     try {
-      const blob = await buildWorkbook(data, keep)
+      const blob = await buildWorkbook(data, keep, template ? await downloadTemplate(template) : null)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       const range = from || to ? `_${from || 'start'}_to_${to || 'now'}` : ''
-      a.download = `${job.name.replace(/[^\w-]+/g, '_')}_footage${crew ? `_${crew.replace(/[^\w-]+/g, '_')}` : ''}${range}.xlsx`
+      a.download = `${job.name.replace(/[^\w-]+/g, '_')}_${template ? 'billing' : 'footage'}${crew ? `_${crew.replace(/[^\w-]+/g, '_')}` : ''}${range}.xlsx`
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 5000)
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -105,6 +124,11 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
                 </select>
               </label>
             </div>
+            <div className="chips">
+              <button className="chip" onClick={() => week(0)}>This week</button>
+              <button className="chip" onClick={() => week(-1)}>Last week</button>
+              <button className="chip" onClick={() => { setFrom(''); setTo('') }}>All dates</button>
+            </div>
             <div className="stats">
               <div><small>Cable</small><b>{ft(f.totals.cable)}</b></div>
               <div><small>Tails</small><b>{ft(f.totals.tails)}</b></div>
@@ -112,10 +136,26 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
               <div><small>Coil (in cable)</small><b>{ft(f.totals.coil)}</b></div>
             </div>
             <p className="muted small">Worked out live from the latest tic marks: cable = end mark − start mark of each span, tails = end tic at the splice − starting tic at the terminal.</p>
-            <button className="primary" onClick={download} disabled={busy || (!data.entries.length && !data.runs.length)}>
-              {busy ? 'Working…' : 'Download spreadsheet (Excel)'}
+            <button className="primary" onClick={download} disabled={busy || template === undefined || (!data.entries.length && !data.runs.length)}>
+              {busy ? 'Working…' : template ? 'Download billing + footage (Excel)' : 'Download spreadsheet (Excel)'}
             </button>
 
+            <b>Weekly billing <span className="muted small">admins only</span></b>
+            <div className="row billtpl">
+              <span className="small grow">{template ? <>Template: <b>{template.name}</b></> : template === null ? 'Upload your billing template once. The spreadsheet then comes with it filled in by day.' : 'Looking for your billing template…'}</span>
+              <label className="upload">{template ? 'Replace' : 'Upload billing template'}
+                <input type="file" accept=".xlsx" hidden disabled={busy}
+                  onChange={(e) => { const file = e.target.files?.[0]; if (file) saveTemplate(file); e.target.value = '' }} />
+              </label>
+            </div>
+            {unbilled.length > 0 && <p className="msg small">Not billed until marked Primary or Secondary: {unbilled.map((l) => l.item).join(', ')}</p>}
+            <table className="tbl">
+              <thead><tr><th>Date</th><th>Code</th><th>Units</th></tr></thead>
+              <tbody>
+                {billDays.map((t) => <tr key={t.date + t.code}><td>{t.date}</td><td>{t.code}</td><td><b>{t.qty.toLocaleString()}</b></td></tr>)}
+                {!billDays.length && <tr><td colSpan={3} className="muted">Nothing finished to bill in these dates.</td></tr>}
+              </tbody>
+            </table>
             <b>By cable size</b>
             <table className="tbl">
               <thead><tr><th>Size</th><th>Planned</th><th>Placed</th><th>Left</th></tr></thead>
