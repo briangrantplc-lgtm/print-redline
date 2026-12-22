@@ -1,9 +1,10 @@
 import { TERM_TYPE_NAME, type Change, type Entry, type Loc, type Print, type Run } from './types'
 import { changeNumbers } from './changes'
 import { computeFootage, type Who } from './footage'
-import { billing, fillBilling } from './billing'
+import { billing, fillBilling, finished } from './billing'
+import type { Version } from './ledger'
 
-export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[]; removed?: Entry[] }  // removed: deleted entries, for billing history
+export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[]; history: Version[] }  // history: what billing is worked out from
 
 
 const KIND: Record<string, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
@@ -167,17 +168,17 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
   })
   head(ws6); totalRow(ws6, 'Total', ['B', 'C'])
 
-  // Marks corrected after their week ended: the billing sheets carry only these differences.
+  // Changed or typed in after its week locked: the billing sheets carry only these differences.
   if (bill.changes.length) {
     const ws7 = wb.addWorksheet('Changed after billing')
     ws7.columns = [
       { header: 'Date changed', key: 'date', width: 14 }, { header: 'Type', key: 'type', width: 10 }, { header: 'Cable run / terminal', key: 'item', width: 34 },
       { header: 'Print', key: 'print', width: 28 }, { header: 'Page', key: 'page', width: 6 }, { header: 'First finished', key: 'first', width: 14 },
-      { header: 'Old feet', key: 'was', width: 10 }, { header: 'New feet', key: 'now', width: 10 }, { header: 'Difference (ft)', key: 'diff', width: 14 }, { header: 'Crew', key: 'crew', width: 16 },
+      { header: 'Billed before', key: 'was', width: 20 }, { header: 'Now', key: 'now', width: 20 }, { header: 'Old feet', key: 'wasFt', width: 10 }, { header: 'New feet', key: 'nowFt', width: 10 }, { header: 'Difference (ft)', key: 'diff', width: 14 }, { header: 'Crew', key: 'crew', width: 16 },
     ]
     for (const c of bill.changes) {
-      const row = ws7.addRow(c)
-      row.getCell('diff').value = { formula: `H${row.number}-G${row.number}`, result: (c.now ?? 0) - (c.was ?? 0) }
+      const row = ws7.addRow({ ...c, was: c.was ? finished(c.was, c.type === 'Cable') : 'nothing (typed in late)', now: finished(c.now, c.type === 'Cable'), wasFt: c.was?.ft ?? 0, nowFt: c.now?.ft ?? 0 })
+      row.getCell('diff').value = { formula: `J${row.number}-I${row.number}`, result: (c.now?.ft ?? 0) - (c.was?.ft ?? 0) }
     }
     head(ws7)
   }

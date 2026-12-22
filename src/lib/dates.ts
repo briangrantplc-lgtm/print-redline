@@ -1,11 +1,17 @@
-/** YYYY-MM-DD of the Monday that starts this date's week, moved by whole weeks. */
-export function monday(date: string, weeks = 0): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + weeks * 7)
-  return d.toISOString().slice(0, 10)
-}
+/** Dates are YYYY-MM-DD. The billing week runs Sunday to Saturday, on Eastern time wherever the phone or computer is. */
+const ZONE = 'America/New_York'
+const WEEK_STARTS = 0  // 0 = Sunday
+
+const zoned = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+/** The day a moment falls on in the billing time zone. */
+export const billingDay = (at: string | Date = new Date()) => zoned.format(new Date(at))
+
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + n)
   return d.toISOString().slice(0, 10)
+}
+/** First day of this date's billing week, moved by whole weeks. */
+export function weekStart(date: string, weeks = 0): string {
+  return addDays(date, weeks * 7 - ((new Date(`${date}T00:00:00Z`).getUTCDay() - WEEK_STARTS + 7) % 7))
 }

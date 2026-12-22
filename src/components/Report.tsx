@@ -2,12 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type TailCalc, type Who } from '../lib/footage'
-import { billing, dayTotals, downloadTemplate, findTemplate, uploadTemplate, type TemplateRef } from '../lib/billing'
-import { addDays, monday } from '../lib/dates'
-import { today } from './PinDialog'
+import { billing, dayTotals, downloadTemplate, findTemplate, finished, uploadTemplate, type TemplateRef } from '../lib/billing'
+import { addDays, billingDay, weekStart } from '../lib/dates'
+import type { Version } from '../lib/ledger'
 import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
 
 const ft = (n: number) => `${Math.round(n).toLocaleString()}'`
+
+/** Every row for these prints. The database hands out 1,000 at a time, so ask until there are no more. */
+async function everyRow(table: string, prints: string[], live = false) {
+  const data: unknown[] = []
+  for (;;) {
+    let q = supabase.from(table).select('*').in('print_id', prints)
+    if (live) q = q.eq('deleted', false)
+    const res = await q.order('id').range(data.length, data.length + 999)
+    if (res.error) return { data, error: res.error }
+    data.push(...res.data)
+    if (res.data.length < 1000) return { data, error: null }
+  }
+}
 
 /**
  * Footage for a whole job, worked out live from the latest tic marks: cable per run and size,
@@ -31,17 +44,17 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
     const { data: prints, error } = await supabase.from('prints').select('*').eq('job_id', job.id)
     if (error) return setErr(error.message)
     ids.current = (prints ?? []).map((p) => p.id)
-    if (!ids.current.length) return setData({ prints: [], entries: [], runs: [], locs: [] })
+    if (!ids.current.length) return setData({ prints: [], entries: [], runs: [], locs: [], history: [] })
     const [e, r, l, c, x] = await Promise.all([
-      supabase.from('entries').select('*').in('print_id', ids.current).eq('deleted', false),
-      supabase.from('runs').select('*').in('print_id', ids.current).eq('deleted', false),
-      supabase.from('locations').select('*').in('print_id', ids.current),
-      supabase.from('changes').select('*').in('print_id', ids.current).eq('deleted', false),
-      supabase.from('entries').select('*').in('print_id', ids.current).eq('deleted', true),
+      everyRow('entries', ids.current, true),
+      everyRow('runs', ids.current, true),
+      everyRow('locations', ids.current),
+      everyRow('changes', ids.current, true),
+      everyRow('billing_history', ids.current),
     ])
     const bad = e.error ?? r.error ?? l.error ?? x.error
     if (bad) return setErr(bad.message)
-    setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[], changes: (c.data ?? []) as Change[], removed: x.data as Entry[] })
+    setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[], changes: (c.data ?? []) as Change[], history: x.data as Version[] })
   }, [job.id])
 
   // Live: reload whenever anyone on the crew changes a mark, a run or a pin on this job.
@@ -66,9 +79,9 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
 
   const bill = useMemo(() => (data ? billing(data, names, keep) : { lines: [], changes: [] }), [data, names, keep])
   const billDays = useMemo(() => dayTotals(bill.lines), [bill])
-  const unbilled = bill.lines.filter((l) => !l.code)
-  const day = (n: number) => { const d = addDays(today(), n); setFrom(d); setTo(d) }
-  const week = (n: number) => { const m = monday(today(), n); setFrom(m); setTo(addDays(m, 6)) }
+  const unbilled = bill.lines.filter((l) => !l.code && data?.locs.some((x) => x.id === l.id && !x.deleted && !x.callout?.term_type))
+  const day = (n: number) => { const d = addDays(billingDay(), n); setFrom(d); setTo(d) }
+  const week = (n: number) => { const s = weekStart(billingDay(), n); setFrom(s); setTo(addDays(s, 6)) }
 
   async function saveTemplate(file: File) {
     setBusy(true); setErr(null); setMsg(null)
@@ -95,7 +108,7 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   async function clearAll() {
     if (!data?.entries.length) return
     const n = data.entries.length
-    if (!confirm(`Delete all ${n} footage entries (every tic mark, coil and typed foot) on all prints in "${job.name}"?\n\nPins, cable runs and redline markups stay. This can't be undone from the app.`)) return
+    if (!confirm(`Delete all ${n} footage entries (every tic mark, coil and typed foot) on all prints in "${job.name}"?\n\nPins, cable runs and redline markups stay. Weeks that were already billed don't change, so the feet they billed are taken off this week's billing. This can't be undone from the app.`)) return
     setBusy(true); setMsg(null)
     const { error } = await supabase.from('entries').update({ deleted: true, updated_at: new Date().toISOString() })
       .in('print_id', ids.current).eq('deleted', false)
@@ -167,11 +180,11 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
             {bill.changes.length > 0 && (
               <>
                 <b>Changed after billing</b>
-                <p className="muted small">Marks corrected after their week ended. Only the difference is billed, on the day of the change.</p>
+                <p className="muted small">Changed or typed in after its week ended on Saturday. The old week stays as billed, and only the difference is billed here.</p>
                 <table className="tbl">
-                  <thead><tr><th>Changed</th><th>Item</th><th>First finished</th><th>Old</th><th>New</th></tr></thead>
+                  <thead><tr><th>Changed</th><th>Item</th><th>First finished</th><th>Billed before</th><th>Now</th></tr></thead>
                   <tbody>
-                    {bill.changes.map((c, i) => <tr key={i}><td>{c.date}</td><td>{c.item}</td><td>{c.first}</td><td>{c.was != null ? ft(c.was) : '—'}</td><td><b>{c.now != null ? ft(c.now) : '—'}</b></td></tr>)}
+                    {bill.changes.map((c, i) => <tr key={i}><td>{c.date}</td><td>{c.item}</td><td>{c.first}</td><td>{c.was ? finished(c.was, c.type === 'Cable') : '—'}</td><td><b>{finished(c.now, c.type === 'Cable')}</b></td></tr>)}
                   </tbody>
                 </table>
               </>
