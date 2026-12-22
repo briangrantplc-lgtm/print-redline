@@ -13,6 +13,7 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
   - **Cable run**: tap poles along a cable, then Finish and pick its size. Planned span footages are read from the labels along the run.
   - Tap any **pole/terminal pin** to enter footage placed, coil, date and crew. Spans show the planned footage with a one-tap "= plan".
   - **Report**: totals by crew and date and by cable size (planned vs placed), with an Excel download.
+    **Delete all footage** and **Delete all pins** (which takes the footage with it) clear a whole job. Admins only.
 - **Weekly billing** (in the Report): upload the crew's billing template once. The Excel download then includes it, filled in by day from finished cable runs and terminals (codes are in `src/lib/billing.ts`). Pick a day for the daily billing or a week for the weekly total. The billing week runs Sunday to Saturday, Eastern time (`src/lib/dates.ts`), and locks when Saturday ends: anything entered, changed or deleted later bills only its difference, in the week it happens (`src/lib/ledger.ts`, history kept by `0008_billing_lock.sql`). The template holds pay rates, so only admins can see it, and it must not be committed here.
 
 ## Setup
