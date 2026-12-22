@@ -128,3 +128,5 @@ button.danger { border-color: var(--red); color: var(--red); }
 
 .billtpl { align-items: center; }
 .billtpl .upload { flex: none; }
+.members summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.members .check { display: flex; padding: 6px 0; }

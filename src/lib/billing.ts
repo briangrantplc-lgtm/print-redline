@@ -7,7 +7,8 @@ import type { TermType } from './types'
 /**
  * Weekly billing: turns finished cable runs and terminals into billing codes by day, and fills in the
  * crew's own billing template (one sheet per week, six day blocks per sheet, rates on "Sheet2").
- * The template holds pay rates, so it lives in the crew's private storage, never in the app itself.
+ * The template holds pay rates, so it lives in storage that only the crew's
+ * office people can open (0007_office_billing.sql), never in the app itself.
  */
 
 export const BILL_CODES = {
@@ -15,8 +16,8 @@ export const BILL_CODES = {
   tail: { primary: 'FP033A', secondary: 'FP034A' } as Record<TermType, string>,     // terminal tail, per ft
   install: 'FP015',                                                                 // fiber terminal installation, each
 }
-/** FP033A / FP034A pay for terminals placed "longer than 25'". */
-export const MIN_TAIL_FT = 25
+/** FP033A / FP034A pay only for the tail feet past the first 25'. */
+export const FREE_TAIL_FT = 25
 
 export type BillLine = {
   date: string; crew: string; type: 'Cable' | 'Terminal'; item: string; print: string; page: number
@@ -45,7 +46,7 @@ export function billingLines(d: ReportData, names: Map<string, string>, keep: (w
     const base = { date: t.who.date, crew: t.who.crew, type: 'Terminal' as const, item: names.get(t.term.id) ?? t.term.label ?? '', print: file.get(t.term.print_id) ?? '', page: t.term.page }
     if (!t.type) { out.push({ ...base, code: null, qty: t.ft, note: 'Not billed: mark this terminal Primary or Secondary' }); continue }
     out.push({ ...base, code: BILL_CODES.install, qty: 1 })
-    if (t.ft > MIN_TAIL_FT) out.push({ ...base, code: BILL_CODES.tail[t.type], qty: t.ft })
+    if (t.ft > FREE_TAIL_FT) out.push({ ...base, code: BILL_CODES.tail[t.type], qty: t.ft - FREE_TAIL_FT, note: `${t.ft}' tail, less the first ${FREE_TAIL_FT}'` })
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.item.localeCompare(b.item, undefined, { numeric: true }))
 }
@@ -79,31 +80,39 @@ export function addDays(date: string, n: number): string {
 // ---- the template file -------------------------------------------------------------------------
 
 export type TemplateRef = { path: string; name: string }
-const folder = (crewId: string) => `${crewId}/billing`
+const files = () => supabase.storage.from('billing')
+
+/** May this person see billing rates? The database enforces it; this only decides what to show. */
+export async function isOffice(crewId: string): Promise<boolean> {
+  const { data } = await supabase.auth.getSession()
+  const { data: m, error } = await supabase.from('crew_members').select('role').eq('crew_id', crewId).eq('user_id', data.session?.user.id ?? '').maybeSingle()
+  if (error) throw error
+  return m?.role === 'owner' || m?.role === 'office'
+}
 
 /** The crew's newest billing template, if one was uploaded. */
 export async function findTemplate(crewId: string): Promise<TemplateRef | null> {
-  const { data, error } = await supabase.storage.from('prints').list(folder(crewId), { limit: 1, sortBy: { column: 'name', order: 'desc' } })
+  const { data, error } = await files().list(crewId, { limit: 1, sortBy: { column: 'name', order: 'desc' } })
   if (error) throw error
   const f = data?.[0]
-  return f ? { path: `${folder(crewId)}/${f.name}`, name: f.name.replace(/^\d+_/, '') } : null
+  return f ? { path: `${crewId}/${f.name}`, name: f.name.replace(/^\d+_/, '') } : null
 }
 
 export async function downloadTemplate(t: TemplateRef): Promise<ArrayBuffer> {
-  const { data, error } = await supabase.storage.from('prints').download(t.path)
+  const { data, error } = await files().download(t.path)
   if (error) throw error
   return data.arrayBuffer()
 }
 
-/** Saves a new template for the whole crew. Older ones are kept; the newest is used. */
+/** Saves a new template for the crew's office. Older ones are kept; the newest is used. */
 export async function uploadTemplate(crewId: string, file: File): Promise<TemplateRef> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   try { await wb.xlsx.load(await file.arrayBuffer()) } catch { throw new Error("That file isn't an Excel workbook (.xlsx).") }
   checkTemplate(wb)
   const safe = file.name.replace(/[^\w.-]+/g, '_')
-  const path = `${folder(crewId)}/${Date.now()}_${safe}`
-  const { error } = await supabase.storage.from('prints').upload(path, file, { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const path = `${crewId}/${Date.now()}_${safe}`
+  const { error } = await files().upload(path, file, { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   if (error) throw error
   return { path, name: safe }
 }

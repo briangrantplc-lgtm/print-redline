@@ -12,11 +12,11 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
   - **Cable run**: tap poles along a cable, then Finish and pick its size. Planned span footages are read from the labels along the run.
   - Tap any **pole/terminal pin** to enter footage placed, coil, date and crew. Spans show the planned footage with a one-tap "= plan".
   - **Report**: totals by crew and date and by cable size (planned vs placed), with an Excel download.
-- **Weekly billing** (in the Report): upload the crew's billing template once. The Excel download then includes it, filled in by day from finished cable runs and terminals (codes are in `src/lib/billing.ts`). The template holds pay rates, so it is kept in the crew's private storage and must not be committed here.
+- **Weekly billing** (in the Report): upload the crew's billing template once. The Excel download then includes it, filled in by day from finished cable runs and terminals (codes are in `src/lib/billing.ts`). The template holds pay rates, so only office people can see it (the crew's owner picks them under **Office access**; needs migration `0007`), and it must not be committed here.
 
 ## Setup
 
-1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, `0003`…), and run it.
+1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, … `0007`), and run it.
 2. Copy `.env.example` to `.env` and fill in the Project URL and anon public key.
 3. `npm install` then `npm run dev`.
 

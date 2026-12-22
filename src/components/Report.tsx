@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type Who } from '../lib/footage'
-import { addDays, billingLines, dayTotals, downloadTemplate, findTemplate, monday, uploadTemplate, type TemplateRef } from '../lib/billing'
+import { addDays, billingLines, dayTotals, downloadTemplate, findTemplate, isOffice, monday, uploadTemplate, type TemplateRef } from '../lib/billing'
 import { today } from './PinDialog'
 import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
 
@@ -23,7 +23,14 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   const [template, setTemplate] = useState<TemplateRef | null | undefined>(undefined)  // undefined: still looking
   const ids = useRef<string[]>([])
 
-  useEffect(() => { findTemplate(job.crew_id).then(setTemplate, (e) => setErr(`Billing template: ${(e as Error).message}`)) }, [job.crew_id])
+  const [office, setOffice] = useState(false)  // only office people see billing
+
+  useEffect(() => {
+    isOffice(job.crew_id).then(async (yes) => {
+      setTemplate(yes ? await findTemplate(job.crew_id) : null)
+      setOffice(yes)
+    }).catch((e) => { setTemplate(null); setErr(`Billing: ${(e as Error).message}`) })
+  }, [job.crew_id])
 
   const load = useCallback(async () => {
     const { data: prints, error } = await supabase.from('prints').select('*').eq('job_id', job.id)
@@ -70,7 +77,7 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
     setBusy(true); setErr(null); setMsg(null)
     try {
       setTemplate(await uploadTemplate(job.crew_id, file))
-      setMsg('Billing template saved for your crew. The spreadsheet now includes your billing sheets.')
+      setMsg('Billing template saved for the office. The spreadsheet now includes your billing sheets.')
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -139,7 +146,8 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
               {busy ? 'Working…' : template ? 'Download billing + footage (Excel)' : 'Download spreadsheet (Excel)'}
             </button>
 
-            <b>Weekly billing</b>
+            {office && <>
+            <b>Weekly billing <span className="muted small">office only</span></b>
             <div className="row billtpl">
               <span className="small grow">{template ? <>Template: <b>{template.name}</b></> : template === null ? 'Upload your billing template once. The spreadsheet then comes with it filled in by day.' : 'Looking for your billing template…'}</span>
               <label className="upload">{template ? 'Replace' : 'Upload billing template'}
@@ -155,6 +163,7 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
                 {!billDays.length && <tr><td colSpan={3} className="muted">Nothing finished to bill in these dates.</td></tr>}
               </tbody>
             </table>
+            </>}
 
             <b>By cable size</b>
             <table className="tbl">

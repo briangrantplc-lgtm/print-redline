@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
 import type { Crew, Job, Print } from '../lib/types'
+import Members from './Members'
 import Report from './Report'
 
 export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (p: Print, j: Job) => void }) {
@@ -54,6 +55,7 @@ export default function Jobs({ crew, onOpenPrint }: { crew: Crew; onOpenPrint: (
     <div className="page">
       <h2>{crew.name}</h2>
       <p className="muted">Share invite code <b>{crew.invite_code}</b> with your crew so they can join.</p>
+      <Members crewId={crew.id} />
       <form className="row" onSubmit={addJob}>
         <input placeholder="Job name (e.g. Clarks Summit)" value={name} onChange={(e) => setName(e.target.value)} required />
         <input placeholder="Job #" value={num} onChange={(e) => setNum(e.target.value)} style={{ maxWidth: 140 }} />
