@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { oneAtATime, watchLive } from '../lib/live'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type TailCalc, type Who } from '../lib/footage'
 import { billing, dayTotals, downloadTemplate, findTemplate, finished, uploadTemplate, type TemplateRef } from '../lib/billing'
@@ -60,14 +61,12 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   // Live: reload whenever anyone on the crew changes a mark, a run or a pin on this job.
   useEffect(() => {
     let t: number | undefined
-    const soon = () => { clearTimeout(t); t = window.setTimeout(load, 400) }
-    load()
-    const ch = supabase.channel(`report:${job.id}`)
-    for (const table of ['entries', 'runs', 'locations']) ch.on('postgres_changes', { event: '*', schema: 'public', table }, soon)
-    ch.subscribe()
-    const onVisible = () => document.visibilityState === 'visible' && soon()
-    document.addEventListener('visibilitychange', onVisible)
-    return () => { clearTimeout(t); supabase.removeChannel(ch); document.removeEventListener('visibilitychange', onVisible) }
+    const reload = oneAtATime(load)
+    // A burst of changes (200 pins found at once) is one reload, at most every 0.4 seconds.
+    const soon = () => { t ??= window.setTimeout(() => { t = undefined; reload() }, 400) }
+    reload()
+    const stop = watchLive(`report:${job.id}`, ['entries', 'runs', 'locations', 'changes'].map((table) => ({ table })), soon, soon)
+    return () => { clearTimeout(t); stop() }
   }, [job.id, load])
 
   const keep = useCallback((w: Who) => (!from || w.date >= from) && (!to || w.date <= to) && (!crew || w.crew === crew), [from, to, crew])

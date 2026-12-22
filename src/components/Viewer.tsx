@@ -699,10 +699,13 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
             onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
         )
       })()}
-      {editRun && (
-        <RunDialog key={editRun.run.id} run={editRun.run} isNew={editRun.isNew} sizes={printSizes}
-          onSave={(r) => runs.save(r)} onDelete={() => { if (!editRun.isNew) runs.remove(editRun.run) }} onClose={() => setEditRun(null)} />
-      )}
+      {editRun && (() => {
+        const run = editRun.isNew ? editRun.run : runs.rows.find((r) => r.id === editRun.run.id)
+        return run && ( // gone if someone else just deleted it
+          <RunDialog key={run.id} run={run} isNew={editRun.isNew} sizes={printSizes}
+            onSave={(r) => runs.save(r)} onDelete={() => { if (!editRun.isNew) runs.remove(run) }} onClose={() => setEditRun(null)} />
+        )
+      })()}
       {teachTpl && <TeachDialog preview={teachTpl.preview} onSave={saveSymbol} onClose={() => setTeachTpl(null)} />}
       {panel === 'read' && (
         <ReadPanel symbols={symbols.rows} reads={reads} pages={pages} busy={find.busy} progress={find.progress} result={find.result}
@@ -713,11 +716,14 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
       {panel === 'changes' && (
         <ChangesPanel canExport={!!admin} changes={changes.rows} numbers={numbers} onOpen={openFromList} onExcel={exportExcel} onPdf={exportPdf} onClose={() => setPanel(null)} />
       )}
-      {openChange && (
-        <ChangeDialog key={openChange.c.id} change={openChange.c} num={openChange.isNew ? null : numbers.get(openChange.c.id) ?? null}
+      {openChange && (() => {
+        const change = openChange.isNew ? openChange.c : changes.rows.find((c) => c.id === openChange.c.id)
+        return change && (
+        <ChangeDialog key={change.id} change={change} num={openChange.isNew ? null : numbers.get(openChange.c.id) ?? null}
           suggestions={openChange.suggestions} onSave={(c) => changes.save(c)}
-          onDelete={openChange.isNew ? null : () => changes.remove(openChange.c)} onClose={() => setOpenChange(null)} />
-      )}
+          onDelete={openChange.isNew ? null : () => changes.remove(change)} onClose={() => setOpenChange(null)} />
+        )
+      })()}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLiveField } from '../lib/live'
 import type { LocKind, Run, Symbol } from '../lib/types'
 import type { PageRead } from '../lib/printread'
 import { KIND_NAME } from './PinDialog'
@@ -15,9 +16,9 @@ export function RunDialog({ run, sizes, isNew, onSave, onDelete, onClose }: {
   run: Run; sizes: string[]; isNew: boolean
   onSave: (r: Run) => void; onDelete: () => void; onClose: () => void
 }) {
-  const [size, setSize] = useState(run.cable_size)
-  const [label, setLabel] = useState(run.label ?? '')
-  const [spans, setSpans] = useState(run.spans.map((s) => (s == null ? '' : String(s))))
+  const [size, setSize] = useLiveField(run.cable_size)
+  const [label, setLabel] = useLiveField(run.label ?? '')
+  const [spans, setSpans] = useLiveField(run.spans.map((s) => (s == null ? '' : String(s))))
   const total = spans.reduce((t, s) => t + (Number(s) || 0), 0)
   const missing = spans.filter((s) => !s.trim()).length
   const all = [...new Set([...sizes, ...COMMON_SIZES])]

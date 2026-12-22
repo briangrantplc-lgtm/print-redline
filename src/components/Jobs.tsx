@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import { supabase } from '../lib/supabase'
+import { useRefresh } from '../lib/live'
 import type { Crew, Job, Print } from '../lib/types'
 import { useIsAdmin } from '../lib/roles'
 import Members from './Members'
@@ -16,7 +17,7 @@ export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: st
   const [msg, setMsg] = useState<string | null>(null)
   const [report, setReport] = useState<Job | null>(null)
 
-  async function load() {
+  const load = useCallback(async () => {
     const { data: js, error } = await supabase.from('jobs').select('*').eq('crew_id', crew.id).order('created_at', { ascending: false })
     if (error) return setMsg(error.message)
     setJobs(js ?? [])
@@ -26,8 +27,9 @@ export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: st
     const by: Record<string, Print[]> = {}
     for (const p of ps ?? []) (by[p.job_id] ??= []).push(p)
     setPrints(by)
-  }
-  useEffect(() => { load() }, [crew.id])
+  }, [crew.id])
+  useEffect(() => { load() }, [load])
+  useRefresh(load)
 
   async function addJob(e: React.FormEvent) {
     e.preventDefault()
