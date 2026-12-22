@@ -110,7 +110,9 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
 
   const tails: TailCalc[] = locs.filter((l) => l.kind === 'terminal' && !l.deleted).map((term) => {
     const here = byLoc.get(term.id) ?? []
-    const s = newest(here.filter((e) => e.reading != null)), e = newest(here.filter((x) => x.reading_out != null))
+    // Taken off its splice ("Doesn't end here" stores null): the old end mark no longer counts until a new one is entered.
+    const off = term.callout?.ends_at === null
+    const s = newest(here.filter((e) => e.reading != null)), e = off ? null : newest(here.filter((x) => x.reading_out != null))
     const start = s?.reading ?? null, end = e?.reading_out ?? null
     return { term, type: term.callout?.term_type ?? null, splice: term.callout?.ends_at ? locMap.get(term.callout.ends_at) ?? null : null, start, end,
       ft: start != null && end != null ? Math.abs(end - start) : null, who: start != null && end != null ? who(later(s, e)) : null }
