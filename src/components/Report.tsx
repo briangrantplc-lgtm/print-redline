@@ -65,6 +65,7 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   const bill = useMemo(() => (data ? billingLines(data, names, keep) : []), [data, names, keep])
   const billDays = useMemo(() => dayTotals(bill), [bill])
   const unbilled = bill.filter((l) => !l.code)
+  const day = (n: number) => { const d = addDays(today(), n); setFrom(d); setTo(d) }
   const week = (n: number) => { const m = monday(today(), n); setFrom(m); setTo(addDays(m, 6)) }
 
   async function saveTemplate(file: File) {
@@ -128,6 +129,8 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
               </label>
             </div>
             <div className="chips">
+              <button className="chip" onClick={() => day(0)}>Today</button>
+              <button className="chip" onClick={() => day(-1)}>Yesterday</button>
               <button className="chip" onClick={() => week(0)}>This week</button>
               <button className="chip" onClick={() => week(-1)}>Last week</button>
               <button className="chip" onClick={() => { setFrom(''); setTo('') }}>All dates</button>
