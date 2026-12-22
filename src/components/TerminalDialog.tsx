@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { TERM_TYPE_NAME, type Entry, type Loc, type LocKind, type TermType } from '../lib/types'
+import { useLiveField } from '../lib/live'
 import { KIND_NAME, rememberedCrew, today } from './PinDialog'
 
 /**
@@ -22,13 +23,13 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
   onDeleteEntry: (e: Entry) => void
   onClose: () => void
 }) {
-  const [label, setLabel] = useState(loc.label ?? '')
-  const [kind, setKind] = useState<LocKind>(loc.kind)
+  const [label, setLabel] = useLiveField(loc.label ?? '')
+  const [kind, setKind] = useLiveField<LocKind>(loc.kind)
   const [tic, setTic] = useState('')
   const [date, setDate] = useState(today())
   const [crew, setCrew] = useState(() => rememberedCrew(crewName))
   const [notes, setNotes] = useState('')
-  const [termType, setTermType] = useState<TermType | null>(loc.callout?.term_type ?? null)
+  const [termType, setTermType] = useLiveField<TermType | null>(loc.callout?.term_type ?? null)
   const [msg, setMsg] = useState<string | null>(null)
 
   const n = tic.trim() === '' ? null : Number(tic)

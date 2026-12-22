@@ -6,7 +6,7 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 - Upload a print (multi-page PDF) to a job. Everyone on the crew sees it.
 - **Roles:** an **Admin** has everything (jobs, prints, reports, exports, billing, roles). **Crew** can only open prints and enter or change redlines, pins, runs and footage. Whoever creates the crew is always an admin, and admins assign the rest under **People and roles**. Enforced in the database by `0007_admin_crew_roles.sql`.
 - Redline with pen, line, arrow, revision cloud, strike-out and text (red by default).
-- Markups sync live between crew members and queue up when offline.
+- Markups, pins, cable runs and footage entries show up live for the whole crew, on the print and in the report and billing numbers. Changes queue up when offline. If the live feed drops, the app checks every 15 seconds until it is back.
 - **Footage mode** (toggle at the top of the viewer):
   - **Teach** a symbol: drag a box around one pole (or terminal) symbol and name it. The app finds that shape on every page (any 90° rotation) and drops a pin on each one. Taught symbols are saved for the whole crew and reused on future prints.
   - **Read print** pulls what it can from the PDF's text: span footage labels (e.g. `112'`), cable sizes (`144F`, `48F`…) and the material list (`2400' OF 144F FIBER CABLE…`).

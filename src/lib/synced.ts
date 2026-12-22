@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase'
+import { oneAtATime, watchLive } from './live'
 
 type Row = { id: string; deleted?: boolean }
 type Pending<T> = { op: 'save' | 'delete'; row: T }
@@ -61,24 +62,28 @@ export function useSynced<T extends Row>(table: string, column: string, value: s
     if (!value) return
     let alive = true
     try { setMap(new Map((JSON.parse(localStorage.getItem(cKey) || '[]') as T[]).map((r) => [r.id, r]))) } catch { /* ignore */ }
-    const load = () => supabase.from(table).select('*').eq(column, value).eq('deleted', false).then(({ data }) => {
+    // Rows that arrive over the live feed while a load is on its way are newer than that load.
+    let arrived: Map<string, T> | null = null
+    const load = oneAtATime(async () => {
+      const since = arrived = new Map<string, T>()
+      const { data } = await supabase.from(table).select('*').eq(column, value).eq('deleted', false)
+      arrived = null
       if (!alive || !data) return
       const m = new Map<string, T>(data.map((r) => [r.id, r as T]))
+      for (const r of since.values()) { if (r.deleted) m.delete(r.id); else m.set(r.id, r) }
       for (const p of readQ()) { if (p.op === 'save') m.set(p.row.id, p.row); else m.delete(p.row.id) }
       setMap(m)
     })
     load()
-    const onVisible = () => { if (document.visibilityState === 'visible') { load(); flush() } }
-    document.addEventListener('visibilitychange', onVisible)
-    const ch = supabase.channel(`${table}:${value}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table, filter: `${column}=eq.${value}` },
-        (payload) => { if (payload.new && 'id' in payload.new) apply(payload.new as T) })
-      .on('system', {}, (p: { extension?: string; status?: string }) => { if (p.extension === 'postgres_changes' && p.status === 'ok') load() })
-      .subscribe()
+    const stop = watchLive(`${table}:${value}`, [{ table, filter: `${column}=eq.${value}` }], (row) => {
+      const r = row as T
+      arrived?.set(r.id, r)
+      // Our own newer change to this row is still uploading: keep showing that one.
+      if (!readQ().some((p) => p.row.id === r.id)) apply(r)
+    }, () => { load(); flush() })
     flush()
     const t = setInterval(flush, 15000)
-    window.addEventListener('online', flush)
-    return () => { alive = false; supabase.removeChannel(ch); clearInterval(t); window.removeEventListener('online', flush); document.removeEventListener('visibilitychange', onVisible) }
+    return () => { alive = false; clearInterval(t); stop() }
   }, [table, column, value, cKey, apply, flush, readQ])
 
   useEffect(() => { if (value) localStorage.setItem(cKey, JSON.stringify([...map.values()])) }, [map, cKey, value])

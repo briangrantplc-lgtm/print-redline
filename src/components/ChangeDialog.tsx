@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLiveField } from '../lib/live'
 import type { Change, ChangeType } from '../lib/types'
 
 export const CHANGE_TYPES: { id: ChangeType; label: string }[] = [
@@ -16,11 +16,11 @@ export default function ChangeDialog({ change, num, suggestions, onSave, onDelet
   onDelete: (() => void) | null
   onClose: () => void
 }) {
-  const [type, setType] = useState<ChangeType>(change.change_type)
-  const [item, setItem] = useState(change.item ?? '')
-  const [planned, setPlanned] = useState(change.planned ?? '')
-  const [asBuilt, setAsBuilt] = useState(change.as_built ?? '')
-  const [comment, setComment] = useState(change.comment ?? '')
+  const [type, setType] = useLiveField<ChangeType>(change.change_type)
+  const [item, setItem] = useLiveField(change.item ?? '')
+  const [planned, setPlanned] = useLiveField(change.planned ?? '')
+  const [asBuilt, setAsBuilt] = useLiveField(change.as_built ?? '')
+  const [comment, setComment] = useLiveField(change.comment ?? '')
 
   function save(e: React.FormEvent) {
     e.preventDefault()

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLiveField } from '../lib/live'
 import type { Entry, Loc, LocKind, Run } from '../lib/types'
 
 export const KIND_NAME: Record<LocKind, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
@@ -39,14 +40,14 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
   onDeleteEntry: (e: Entry) => void
   onClose: () => void
 }) {
-  const [label, setLabel] = useState(loc.label ?? '')
-  const [kind, setKind] = useState<LocKind>(loc.kind)
+  const [label, setLabel] = useLiveField(loc.label ?? '')
+  const [kind, setKind] = useLiveField<LocKind>(loc.kind)
   const [date, setDate] = useState(today())
   const [crew, setCrew] = useState(() => rememberedCrew(crewName))
   const [coil, setCoil] = useState('')
   const [coilIn, setCoilIn] = useState('')
   const [coilOut, setCoilOut] = useState('')
-  const [callText, setCallText] = useState(loc.callout?.text ?? '')
+  const [callText, setCallText] = useLiveField(loc.callout?.text ?? '')
   const [notes, setNotes] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
   // Splice: the terminals whose tails end here, and the end tic mark typed for each.
@@ -102,6 +103,11 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
     if (!out.length && loc.kind !== 'terminal') out.push({ key: 'addfree', run: null, planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '', ...nextCable(out, sizes[0] ?? '144F') })
     if (!out.length) out.push({ key: 'free', run: null, size: 'Tail', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '' })
     return out
+  })
+  // Someone else just used the name picked here for a new cable: move on to the next free one, or the two would add up as one cable.
+  useEffect(() => {
+    const clash = (r: Row) => r.auto && cables.some((c) => c.key === r.ck)
+    if (rows.some(clash)) setRows((rs) => rs.reduce<Row[]>((out, r, i) => [...out, clash(r) ? { ...r, ck: newName(r.size, [...out, ...rs.slice(i + 1)]) } : r], []))
   })
   const setRow = (k: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)))
   const cableName = (k: string | null | undefined) => (!k || isUuid(k) ? null : cables.find((c) => c.key === k)?.label ?? k)
