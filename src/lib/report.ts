@@ -1,9 +1,9 @@
 import { TERM_TYPE_NAME, type Change, type Entry, type Loc, type Print, type Run } from './types'
 import { changeNumbers } from './changes'
 import { computeFootage, type Who } from './footage'
-import { billingLines, fillBilling } from './billing'
+import { billing, fillBilling } from './billing'
 
-export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[] }
+export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[]; removed?: Entry[] }  // removed: deleted entries, for billing history
 
 
 const KIND: Record<string, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
@@ -29,9 +29,11 @@ export function locNames(locs: Loc[]): Map<string, string> {
 export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = () => true, template?: ArrayBuffer | null): Promise<Blob> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
+  const live = locNames(d.locs.filter((l) => !l.deleted))
+  const bill = billing(d, live, keep)
   if (template) {
     await wb.xlsx.load(template)
-    fillBilling(wb, billingLines(d, locNames(d.locs.filter((l) => !l.deleted)), keep))
+    fillBilling(wb, bill.lines)
     wb.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: 'visible' }]
   }
   wb.creator = 'Print Redline'
@@ -44,7 +46,7 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
     r.font = { bold: true }
   }
   const locs = new Map(d.locs.map((l) => [l.id, l]))
-  const names = locNames(d.locs.filter((l) => !l.deleted))
+  const names = live
   const prints = new Map(d.prints.map((p) => [p.id, p]))
   const runs = new Map(d.runs.map((r) => [r.id, r]))
   const f = computeFootage(d.runs, d.locs, d.entries, keep)
@@ -164,6 +166,21 @@ export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = (
       len: { formula: `SUMIF('Terminal tails'!J:J,A${r},'Terminal tails'!G:G)`, result: these.reduce((s, t) => s + t.ft!, 0) } })
   })
   head(ws6); totalRow(ws6, 'Total', ['B', 'C'])
+
+  // Marks corrected after their week ended: the billing sheets carry only these differences.
+  if (bill.changes.length) {
+    const ws7 = wb.addWorksheet('Changed after billing')
+    ws7.columns = [
+      { header: 'Date changed', key: 'date', width: 14 }, { header: 'Type', key: 'type', width: 10 }, { header: 'Cable run / terminal', key: 'item', width: 34 },
+      { header: 'Print', key: 'print', width: 28 }, { header: 'Page', key: 'page', width: 6 }, { header: 'First finished', key: 'first', width: 14 },
+      { header: 'Old feet', key: 'was', width: 10 }, { header: 'New feet', key: 'now', width: 10 }, { header: 'Difference (ft)', key: 'diff', width: 14 }, { header: 'Crew', key: 'crew', width: 16 },
+    ]
+    for (const c of bill.changes) {
+      const row = ws7.addRow(c)
+      row.getCell('diff').value = { formula: `H${row.number}-G${row.number}`, result: (c.now ?? 0) - (c.was ?? 0) }
+    }
+    head(ws7)
+  }
 
   if (d.changes?.length) addChangesSheet(wb, d.changes, d.prints)
   const detail = template && wb.getWorksheet('Billing detail')

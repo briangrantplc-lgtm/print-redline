@@ -1,6 +1,8 @@
 import type { Workbook, Worksheet, Cell } from 'exceljs'
 import { supabase } from './supabase'
-import { computeFootage, type Who } from './footage'
+import type { Who } from './footage'
+import { monday } from './dates'
+import { replayWork } from './ledger'
 import type { ReportData } from './report'
 import type { TermType } from './types'
 
@@ -23,33 +25,52 @@ export type BillLine = {
   date: string; crew: string; type: 'Cable' | 'Terminal'; item: string; print: string; page: number
   code: string | null; qty: number; note?: string
 }
+/** A correction to work from an earlier week: old and new feet. Listed whether or not it changes the bill. */
+export type BillChange = { date: string; crew: string; type: 'Cable' | 'Terminal'; item: string; print: string; page: number; first: string; was: number | null; now: number | null }
 
-/** One line per cable run per day and crew, and the lines for each terminal, on the day it was finished. */
-export function billingLines(d: ReportData, names: Map<string, string>, keep: (w: Who) => boolean = () => true): BillLine[] {
-  const f = computeFootage(d.runs, d.locs, d.entries, keep)
+/**
+ * One line per cable run per day and crew, and the lines for each terminal, on the day it was first finished.
+ * Marks corrected after that week ended add only the difference, on the day of the correction (see ledger.ts).
+ */
+export function billing(d: ReportData, names: Map<string, string>, keep: (w: Who) => boolean = () => true): { lines: BillLine[]; changes: BillChange[] } {
   const file = new Map(d.prints.map((p) => [p.id, p.file_name]))
-  const out: BillLine[] = []
-  for (const r of f.runs) {
-    const days = new Map<string, BillLine>()
-    for (const s of r.spans) {
-      if (!s.who || !s.ft || !keep(s.who)) continue
-      const k = `${s.who.date}|${s.who.crew}`
-      const line = days.get(k) ?? { date: s.who.date, crew: s.who.crew, type: 'Cable' as const,
-        item: [r.run.cable_size, r.run.label].filter(Boolean).join(' · '), print: file.get(r.run.print_id) ?? '', page: r.run.page, code: BILL_CODES.cable, qty: 0 }
-      line.qty += s.ft
-      days.set(k, line)
+  const lines: BillLine[] = [], changes: BillChange[] = [], cable = new Map<string, BillLine>()
+  const round = (n: number) => Math.round(n * 100) / 100
+  const past = (ft: number | null) => Math.max(0, (ft ?? 0) - FREE_TAIL_FT)
+  const feet = (ft: number | null) => (ft == null ? 'not finished' : `${ft}'`)
+
+  for (const w of replayWork(d.runs, d.locs, d.entries, d.removed)) {
+    if (!keep(w.who)) continue
+    const on = w.tail?.term ?? w.run!
+    const base = { date: w.who.date, crew: w.who.crew, type: w.tail ? 'Terminal' as const : 'Cable' as const, print: file.get(on.print_id) ?? '', page: on.page,
+      item: w.tail ? names.get(w.tail.term.id) ?? w.tail.term.label ?? '' : [w.run!.cable_size, w.run!.label].filter(Boolean).join(' · ') }
+    const span = w.from && w.to ? `${names.get(w.from.id) ?? ''} to ${names.get(w.to.id) ?? ''}: ` : ''
+    const fix = w.change ? `Correction: ${span}${feet(w.was)} is now ${feet(w.now)}, first finished ${w.first.date}` : ''
+    const late = w.late ? `Typed in ${w.late}, after this week ended` : ''
+    if (w.change) changes.push({ ...base, item: span ? `${base.item} (${span.slice(0, -2)})` : base.item, first: w.first.date, was: w.was, now: w.now })
+
+    if (!w.tail) {
+      const qty = round((w.now ?? 0) - (w.was ?? 0))
+      if (!qty) continue
+      if (w.change) { lines.push({ ...base, code: BILL_CODES.cable, qty, note: fix }); continue }
+      const k = `${w.run!.id}|${base.date}|${base.crew}`, line = cable.get(k)
+      if (line) { line.qty = round(line.qty + qty); line.note ||= late }
+      else { const l = { ...base, code: BILL_CODES.cable, qty, note: late }; cable.set(k, l); lines.push(l) }
+      continue
     }
-    out.push(...days.values())
+    const type = w.tail.type
+    if (!type) {
+      if (!w.change) lines.push({ ...base, code: null, qty: w.now ?? 0, note: 'Not billed: mark this terminal Primary or Secondary' })
+      continue
+    }
+    const installs = +(w.now != null) - +(w.was != null), qty = round(past(w.now) - past(w.was))
+    if (installs) lines.push({ ...base, code: BILL_CODES.install, qty: installs, note: fix || late })
+    if (qty) lines.push({ ...base, code: BILL_CODES.tail[type], qty, note: fix ? `${fix}, less the first ${FREE_TAIL_FT}'` : [`${w.now}' tail, less the first ${FREE_TAIL_FT}'`, late].filter(Boolean).join('. ') })
   }
-  for (const t of f.tails) {
-    if (!t.who || t.ft == null || !keep(t.who)) continue
-    const base = { date: t.who.date, crew: t.who.crew, type: 'Terminal' as const, item: names.get(t.term.id) ?? t.term.label ?? '', print: file.get(t.term.print_id) ?? '', page: t.term.page }
-    if (!t.type) { out.push({ ...base, code: null, qty: t.ft, note: 'Not billed: mark this terminal Primary or Secondary' }); continue }
-    out.push({ ...base, code: BILL_CODES.install, qty: 1 })
-    if (t.ft > FREE_TAIL_FT) out.push({ ...base, code: BILL_CODES.tail[t.type], qty: t.ft - FREE_TAIL_FT, note: `${t.ft}' tail, less the first ${FREE_TAIL_FT}'` })
-  }
-  return out.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.item.localeCompare(b.item, undefined, { numeric: true }))
+  const order = (a: BillLine | BillChange, b: BillLine | BillChange) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.item.localeCompare(b.item, undefined, { numeric: true })
+  return { lines: lines.sort(order), changes: changes.sort(order) }
 }
+export const billingLines = (d: ReportData, names: Map<string, string>, keep?: (w: Who) => boolean) => billing(d, names, keep).lines
 
 export type DayTotal = { date: string; code: string; qty: number }
 /** Total units of each code on each day. */
@@ -59,22 +80,10 @@ export function dayTotals(lines: BillLine[]): DayTotal[] {
     if (!l.code) continue
     const k = `${l.date}|${l.code}`
     const t = m.get(k) ?? { date: l.date, code: l.code, qty: 0 }
-    t.qty += l.qty
+    t.qty = Math.round((t.qty + l.qty) * 100) / 100
     m.set(k, t)
   }
-  return [...m.values()]
-}
-
-/** YYYY-MM-DD of the Monday that starts this date's week, moved by whole weeks. */
-export function monday(date: string, weeks = 0): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + weeks * 7)
-  return d.toISOString().slice(0, 10)
-}
-export function addDays(date: string, n: number): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
+  return [...m.values()].filter((t) => t.qty)
 }
 
 // ---- the template file -------------------------------------------------------------------------

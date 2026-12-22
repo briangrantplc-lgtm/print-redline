@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
 import { computeFootage, type TailCalc, type Who } from '../lib/footage'
-import { addDays, billingLines, dayTotals, downloadTemplate, findTemplate, monday, uploadTemplate, type TemplateRef } from '../lib/billing'
+import { billing, dayTotals, downloadTemplate, findTemplate, uploadTemplate, type TemplateRef } from '../lib/billing'
+import { addDays, monday } from '../lib/dates'
 import { today } from './PinDialog'
 import { TERM_TYPE_NAME, type Change, type Entry, type Job, type Loc, type Print, type Run } from '../lib/types'
 
@@ -31,15 +32,16 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
     if (error) return setErr(error.message)
     ids.current = (prints ?? []).map((p) => p.id)
     if (!ids.current.length) return setData({ prints: [], entries: [], runs: [], locs: [] })
-    const [e, r, l, c] = await Promise.all([
+    const [e, r, l, c, x] = await Promise.all([
       supabase.from('entries').select('*').in('print_id', ids.current).eq('deleted', false),
       supabase.from('runs').select('*').in('print_id', ids.current).eq('deleted', false),
       supabase.from('locations').select('*').in('print_id', ids.current),
       supabase.from('changes').select('*').in('print_id', ids.current).eq('deleted', false),
+      supabase.from('entries').select('*').in('print_id', ids.current).eq('deleted', true),
     ])
-    const bad = e.error ?? r.error ?? l.error
+    const bad = e.error ?? r.error ?? l.error ?? x.error
     if (bad) return setErr(bad.message)
-    setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[], changes: (c.data ?? []) as Change[] })
+    setData({ prints: prints as Print[], entries: e.data as Entry[], runs: r.data as Run[], locs: l.data as Loc[], changes: (c.data ?? []) as Change[], removed: x.data as Entry[] })
   }, [job.id])
 
   // Live: reload whenever anyone on the crew changes a mark, a run or a pin on this job.
@@ -62,9 +64,9 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   const names = useMemo(() => locNames((data?.locs ?? []).filter((l) => !l.deleted)), [data])
   const nm = (l: Loc | null) => (l ? names.get(l.id) ?? l.label ?? '' : '—')
 
-  const bill = useMemo(() => (data ? billingLines(data, names, keep) : []), [data, names, keep])
-  const billDays = useMemo(() => dayTotals(bill), [bill])
-  const unbilled = bill.filter((l) => !l.code)
+  const bill = useMemo(() => (data ? billing(data, names, keep) : { lines: [], changes: [] }), [data, names, keep])
+  const billDays = useMemo(() => dayTotals(bill.lines), [bill])
+  const unbilled = bill.lines.filter((l) => !l.code)
   const day = (n: number) => { const d = addDays(today(), n); setFrom(d); setTo(d) }
   const week = (n: number) => { const m = monday(today(), n); setFrom(m); setTo(addDays(m, 6)) }
 
@@ -162,6 +164,18 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
                 {!billDays.length && <tr><td colSpan={3} className="muted">Nothing finished to bill in these dates.</td></tr>}
               </tbody>
             </table>
+            {bill.changes.length > 0 && (
+              <>
+                <b>Changed after billing</b>
+                <p className="muted small">Marks corrected after their week ended. Only the difference is billed, on the day of the change.</p>
+                <table className="tbl">
+                  <thead><tr><th>Changed</th><th>Item</th><th>First finished</th><th>Old</th><th>New</th></tr></thead>
+                  <tbody>
+                    {bill.changes.map((c, i) => <tr key={i}><td>{c.date}</td><td>{c.item}</td><td>{c.first}</td><td>{c.was != null ? ft(c.was) : '—'}</td><td><b>{c.now != null ? ft(c.now) : '—'}</b></td></tr>)}
+                  </tbody>
+                </table>
+              </>
+            )}
             <b>By cable size</b>
             <table className="tbl">
               <thead><tr><th>Size</th><th>Planned</th><th>Placed</th><th>Left</th></tr></thead>
