@@ -1,6 +1,7 @@
 import type { Workbook, Worksheet, Cell } from 'exceljs'
 import { supabase } from './supabase'
 import type { Who } from './footage'
+import { loadPart } from './update'
 import { weekStart } from './dates'
 import { replayWork, type Finished } from './ledger'
 import type { ReportData } from './report'
@@ -112,7 +113,7 @@ export async function downloadTemplate(t: TemplateRef): Promise<ArrayBuffer> {
 
 /** Saves a new template for the crew's admins. Older ones are kept; the newest is used. */
 export async function uploadTemplate(crewId: string, file: File): Promise<TemplateRef> {
-  const ExcelJS = (await import('exceljs')).default
+  const ExcelJS = (await loadPart(() => import('exceljs'))).default
   const wb = new ExcelJS.Workbook()
   try { await wb.xlsx.load(await file.arrayBuffer()) } catch { throw new Error("That file isn't an Excel workbook (.xlsx).") }
   checkTemplate(wb)

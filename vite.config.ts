@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',      // the new version waits until src/lib/update.ts says it is safe
+      injectRegister: false,
       manifest: {
         name: 'Print Redline',
         short_name: 'Redline',
@@ -17,7 +18,7 @@ export default defineConfig({
         display: 'standalone',
         icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
       },
-      workbox: { maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
+      workbox: { importScripts: ['sw-takeover.js'], globIgnores: ['sw-takeover.js'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
     }),
   ],
 })
