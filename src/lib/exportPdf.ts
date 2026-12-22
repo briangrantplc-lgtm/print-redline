@@ -1,3 +1,4 @@
+import { loadPart } from './update'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Change, Entry, Loc, Pt, Redline } from './types'
 import { CALLOUT, layoutPage } from './callouts'
@@ -44,7 +45,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
  */
 export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentProxy, redlines: Redline[],
   changes: Change[], numbers: Map<string, number>, locs: Loc[], entries: Entry[], meta: Meta): Promise<Blob> {
-  const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = await import('pdf-lib')
+  const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = await loadPart(() => import('pdf-lib'))
   const pdf = await PDFDocument.load(original, { ignoreEncryption: true })
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
   const font = await pdf.embedFont(StandardFonts.Helvetica)

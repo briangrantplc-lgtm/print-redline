@@ -74,7 +74,7 @@ export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: st
             <b>{j.name}</b>{j.job_number && <span className="muted"> #{j.job_number}</span>}
             {admin && <>
             <button onClick={() => setReport(j)}>📊 Footage report</button>
-            <label className="upload">
+            <label className="upload" data-busy={busy === j.id || undefined}>
               {busy === j.id ? 'Uploading…' : 'Upload print (PDF)'}
               <input type="file" accept="application/pdf" hidden disabled={busy === j.id}
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(j, f); e.target.value = '' }} />

@@ -2,6 +2,7 @@ import { TERM_TYPE_NAME, type Change, type Entry, type Loc, type Print, type Run
 import { changeNumbers } from './changes'
 import { computeFootage, type Who } from './footage'
 import { billing, fillBilling, finished } from './billing'
+import { loadPart } from './update'
 import type { Version } from './ledger'
 
 export type ReportData = { prints: Print[]; entries: Entry[]; runs: Run[]; locs: Loc[]; changes?: Change[]; history: Version[] }  // history: what billing is worked out from
@@ -28,7 +29,7 @@ export function locNames(locs: Loc[]): Map<string, string> {
  * With a billing template, its week sheets come first, filled in by day from the same footage.
  */
 export async function buildWorkbook(d: ReportData, keep: (w: Who) => boolean = () => true, template?: ArrayBuffer | null): Promise<Blob> {
-  const ExcelJS = (await import('exceljs')).default
+  const ExcelJS = (await loadPart(() => import('exceljs'))).default
   const wb = new ExcelJS.Workbook()
   const live = locNames(d.locs.filter((l) => !l.deleted))
   const bill = billing(d, live, keep)
@@ -226,7 +227,7 @@ export function addChangesSheet(wb: any, changes: Change[], prints: Print[]) {
 
 /** Spreadsheet for one print's change log, from the viewer. */
 export async function buildChangesWorkbook(changes: Change[], print: Print): Promise<Blob> {
-  const ExcelJS = (await import('exceljs')).default
+  const ExcelJS = (await loadPart(() => import('exceljs'))).default
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Print Redline'
   addChangesSheet(wb, changes, [print])
