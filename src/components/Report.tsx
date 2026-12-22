@@ -104,16 +104,46 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
+  const pins = data?.locs.filter((l) => !l.deleted).length ?? 0
+
+  /** Mark every row of a table on this job's prints as deleted. Returns false, and shows why, if it didn't work. */
+  async function deleteAll(table: 'entries' | 'locations') {
+    const { error } = await supabase.from(table).update({ deleted: true, updated_at: new Date().toISOString() })
+      .in('print_id', ids.current).eq('deleted', false)
+    if (error) setErr(error.message)
+    return !error
+  }
+
   async function clearAll() {
     if (!data?.entries.length) return
     const n = data.entries.length
     if (!confirm(`Delete all ${n} footage entries (every tic mark, coil and typed foot) on all prints in "${job.name}"?\n\nPins, cable runs and redline markups stay. Weeks that were already billed don't change, so the feet they billed are taken off this week's billing. This can't be undone from the app.`)) return
-    setBusy(true); setMsg(null)
-    const { error } = await supabase.from('entries').update({ deleted: true, updated_at: new Date().toISOString() })
-      .in('print_id', ids.current).eq('deleted', false)
+    setBusy(true); setErr(null); setMsg(null)
+    const ok = await deleteAll('entries')
     setBusy(false)
-    if (error) return setErr(error.message)
-    setMsg(`Deleted ${n} entries. Footage starts from zero.`)
+    if (ok) setMsg(`Deleted ${n} entries. Footage starts from zero.`)
+    load()
+  }
+
+  /** Removes the pins and the footage: marks left behind by a deleted pin would still count in the totals and billing. */
+  async function clearPins() {
+    if (!data || !pins) return
+    const n = data.entries.length
+    // Units that finished weeks have billed so far. With no footage left, all of them come off the current week
+    // (already done if the footage was deleted before).
+    const thisWeek = weekStart(billingDay()), billed = new Map<string, number>()
+    if (n) for (const t of dayTotals(billing(data, names).lines)) if (t.date < thisWeek) billed.set(t.code, (billed.get(t.code) ?? 0) + t.qty)
+    const back = [...billed].filter(([, qty]) => qty > 0).map(([code, qty]) => `${code}: ${qty.toLocaleString(undefined, { maximumFractionDigits: 2 })}`)
+    if (!confirm([
+      `Delete all ${pins} pins (poles, terminals and splices) on all prints in "${job.name}"${n ? `, along with all ${n} footage entries` : ''}?`,
+      ...(back.length ? [`WARNING: earlier weeks already billed footage on this job. Those weeks don't change, so these units come off THIS week's billing:\n${back.join('\n')}`] : []),
+      `Redline markups and cable runs stay, but the runs won't be connected to new pins, so redraw them if you start over. This can't be undone from the app.`,
+    ].join('\n\n'))) return
+    setBusy(true); setErr(null); setMsg(null)
+    // Footage first: if the second step fails, no marks are left counting without a pin, and the button can be used again.
+    const ok = await deleteAll('entries') && await deleteAll('locations')
+    setBusy(false)
+    if (ok) setMsg(`Deleted ${pins} pins${n ? ` and ${n} footage entries` : ''}.`)
     load()
   }
 
@@ -241,8 +271,9 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
               </table>
             </details>
 
+            <p className="muted small">{pins} pins and {data.entries.length} footage entries on this job</p>
             <div className="row">
-              <span className="muted small grow">{data.entries.length} entries on this job</span>
+              <button className="danger" onClick={clearPins} disabled={busy || !pins}>Delete all pins</button>
               <button className="danger" onClick={clearAll} disabled={busy || !data.entries.length}>Delete all footage</button>
             </div>
           </>
