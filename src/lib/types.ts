@@ -1,4 +1,4 @@
-export type Crew = { id: string; name: string; invite_code: string }
+export type Crew = { id: string; name: string; removed_at: string | null }
 export type Job = { id: string; crew_id: string; name: string; job_number: string | null; created_at: string }
 export type Print = { id: string; job_id: string; file_name: string; storage_path: string; page_count: number | null }
 

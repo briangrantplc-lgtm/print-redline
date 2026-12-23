@@ -2,9 +2,9 @@
 
 Crew redlining app for as-built fiber construction prints. Works in any browser on desktop, phone and tablet, and can be installed to the home screen.
 
-- Crews sign in, create or join a crew with an invite code, and add jobs.
+- **Logins** come from the office. Admins add crews, add people with a username (or email) and password, set new passwords, and remove people or whole crews, all under **People and logins**. Removing a person or a crew deletes none of their work: a removed crew closes for its people, and admins still open it under **Removed crews** and can bring it back. There is no sign-up and no invite code. Everyone can change their own password. Enforced by `0009_admin_logins.sql`; the parts that need the secret key run in `supabase/functions/crew-logins`.
 - Upload a print (multi-page PDF) to a job. Everyone on the crew sees it.
-- **Roles:** an **Admin** has everything (jobs, prints, reports, exports, billing, roles). **Crew** can only open prints and enter or change redlines, pins, runs and footage. Whoever creates the crew is always an admin, and admins assign the rest under **People and roles**. Enforced in the database by `0007_admin_crew_roles.sql`.
+- **Roles:** an **Admin** has everything (jobs, prints, reports, exports, billing, roles). **Crew** can only open prints and enter or change redlines, pins, runs and footage. Whoever creates the crew is always an admin, and admins assign the rest under **People and logins**. Enforced in the database by `0007_admin_crew_roles.sql`.
 - Redline with pen, line, arrow, revision cloud, strike-out and text (red by default).
 - Markups, pins, cable runs and footage entries show up live for the whole crew, on the print and in the report and billing numbers. Changes queue up when offline. If the live feed drops, the app checks every 15 seconds until it is back.
 - **Footage mode** (toggle at the top of the viewer):
@@ -18,7 +18,8 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 
 ## Setup
 
-1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, … `0007`), and run it.
+1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, … `0009`), and run it. Then **Edge Functions → Deploy a new function → Via Editor**, name it `crew-logins`, paste `supabase/functions/crew-logins/index.ts` and deploy.
+   For a new project, add your own login under **Authentication → Users → Add user**. The first person to sign in can add the first crew.
 2. Copy `.env.example` to `.env` and fill in the Project URL and anon public key.
 3. `npm install` then `npm run dev`.
 
