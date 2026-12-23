@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { TERM_TYPE_NAME, type Entry, type Loc, type LocKind, type TermType } from '../lib/types'
 import { useLiveField } from '../lib/live'
-import { KIND_NAME, rememberedCrew, today } from './PinDialog'
+import { KIND_NAME, rememberCrew, rememberedCrew, today } from './PinDialog'
 
 /**
  * The box a worker fills in at a terminal: the terminal number and the starting tic mark of its tail.
@@ -43,7 +43,7 @@ export default function TerminalDialog({ loc, name, entries, splices, names, sta
       onSaveLoc({ ...loc, label: label.trim() || null, kind,
         callout: termType !== (loc.callout?.term_type ?? null) ? { dx: NaN, dy: NaN, ...(loc.callout ?? {}), term_type: termType } : loc.callout })
     if (n !== null || notes.trim()) {
-      localStorage.setItem('crew-name', crew.trim())
+      rememberCrew(crewName, crew)
       onSaveEntries([{
         id: crypto.randomUUID(), print_id: loc.print_id, location_id: loc.id, run_id: null, page: loc.page,
         work_date: date, crew_name: crew.trim() || null, cable_size: 'Tail',

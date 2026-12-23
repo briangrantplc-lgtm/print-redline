@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { emailToLogin, loginProblem, loginToEmail, MIN_PASSWORD, office, suggestPassword } from '../lib/logins'
+import { emailToLogin, loginProblem, loginToEmail, office, suggestPassword } from '../lib/logins'
 import { supabase } from '../lib/supabase'
 import type { Role } from '../lib/roles'
 import type { Crew } from '../lib/types'
+import { Handout, PasswordField, type Given } from './Handout'
 
 type Member = { user_id: string; display_name: string | null; role: Role; login?: string }
-type Given = { name: string; login: string; password: string }
 
 /** For admins: everyone on the crew, their login and role, and adding or removing people. */
 export default function Members({ crew, meId }: { crew: Crew; meId: string }) {
@@ -70,17 +70,6 @@ export default function Members({ crew, meId }: { crew: Crew; meId: string }) {
       {adding && <AddPerson crew={crew} onClose={() => setAdding(false)} onAdded={(g, note) => { setAdding(false); setGiven(g); setMsg(note); load() }} />}
       {resetting && <NewPassword crew={crew} member={resetting} onClose={() => setResetting(null)} onDone={(g) => { setResetting(null); setGiven(g) }} />}
     </details>
-  )
-}
-
-function PasswordField({ value, onChange }: { value: string; onChange: (p: string) => void }) {
-  return (
-    <label>Password
-      <span className="row">
-        <input value={value} onChange={(e) => onChange(e.target.value)} minLength={MIN_PASSWORD} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
-        <button type="button" onClick={() => onChange(suggestPassword())}>Suggest</button>
-      </span>
-    </label>
   )
 }
 
@@ -149,22 +138,6 @@ function NewPassword({ crew, member, onClose, onDone }: { crew: Crew; member: Me
         {msg && <p className="msg">{msg}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Set password'}</button>
       </form>
-    </div>
-  )
-}
-
-/** The login to pass on. The password can't be looked up again later. */
-function Handout({ given, onClose }: { given: Given; onClose: () => void }) {
-  const [copied, setCopied] = useState(false)
-  const text = `Print Redline login for ${given.name}\n${location.origin}\nUsername: ${given.login}\nPassword: ${given.password}`
-  return (
-    <div className="handout">
-      <p><b>Give this to {given.name}.</b> The password isn't shown again.</p>
-      <pre>{text}</pre>
-      <div className="row">
-        <button onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false))}>{copied ? 'Copied ✓' : 'Copy'}</button>
-        <button onClick={onClose}>Done</button>
-      </div>
     </div>
   )
 }

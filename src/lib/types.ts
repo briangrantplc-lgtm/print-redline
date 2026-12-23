@@ -1,5 +1,7 @@
 export type Crew = { id: string; name: string; removed_at: string | null }
 export type Job = { id: string; crew_id: string; name: string; job_number: string | null; created_at: string }
+/** A crew put on a job that belongs to another crew. */
+export type JobCrew = { job_id: string; crew_id: string }
 export type Print = { id: string; job_id: string; file_name: string; storage_path: string; page_count: number | null }
 
 export type MarkKind = 'pen' | 'line' | 'arrow' | 'cloud' | 'strike' | 'text'
