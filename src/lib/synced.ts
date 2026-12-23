@@ -34,11 +34,15 @@ export function useSynced<T extends Row>(table: string, column: string, value: s
         if (!q0.length) break
         // Send a run of saves as one request (e.g. 200 pins found at once); deletes go one by one.
         let n = 1
-        if (q0[0].op === 'save') while (n < q0.length && n < 200 && q0[n].op === 'save') n++
+        // Rows in one request must have the same columns: a missing one would be sent as empty.
+        const cols = (p: Pending<T>) => Object.keys(p.row).sort().join()
+        if (q0[0].op === 'save') while (n < q0.length && n < 200 && q0[n].op === 'save' && cols(q0[n]) === cols(q0[0])) n++
         const batch = q0.slice(0, n)
+        // A row changed several times goes once, as it is now: the database refuses a request with the same row twice.
+        const latest = [...new Map(batch.map((p) => [p.row.id, p.row])).values()]
         const now = new Date().toISOString()
         const res = batch[0].op === 'save'
-          ? await supabase.from(table).upsert(batch.map((p) => ({ ...p.row, deleted: false, updated_at: now })))
+          ? await supabase.from(table).upsert(latest.map((row) => ({ ...row, deleted: false, updated_at: now })))
           : await supabase.from(table).update({ deleted: true, updated_at: now }).eq('id', batch[0].row.id)
         if (res.error) {
           console.warn(`${table} sync failed, will retry`, res.error.message)
