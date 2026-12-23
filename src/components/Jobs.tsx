@@ -5,9 +5,10 @@ import { useRefresh } from '../lib/live'
 import type { Crew, Job, Print } from '../lib/types'
 import { useIsAdmin } from '../lib/roles'
 import Members from './Members'
+import RemoveCrew from './RemoveCrew'
 import Report from './Report'
 
-export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: string; onOpenPrint: (p: Print, j: Job) => void }) {
+export default function Jobs({ crew, meId, onOpenPrint, onRemoved }: { crew: Crew; meId: string; onOpenPrint: (p: Print, j: Job) => void; onRemoved: () => void }) {
   const admin = useIsAdmin(crew.id)
   const [jobs, setJobs] = useState<Job[]>([])
   const [prints, setPrints] = useState<Record<string, Print[]>>({})
@@ -59,8 +60,7 @@ export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: st
     <div className="page">
       <h2>{crew.name}{admin !== null && <span className="role">{admin ? 'Admin' : 'Crew'}</span>}</h2>
       {admin && <>
-      <p className="muted">Share invite code <b>{crew.invite_code}</b> with your crew so they can join.</p>
-      <Members crewId={crew.id} meId={meId} />
+      <Members crew={crew} meId={meId} />
       <form className="row" onSubmit={addJob}>
         <input placeholder="Job name (e.g. Clarks Summit)" value={name} onChange={(e) => setName(e.target.value)} required />
         <input placeholder="Job #" value={num} onChange={(e) => setNum(e.target.value)} style={{ maxWidth: 140 }} />
@@ -89,6 +89,7 @@ export default function Jobs({ crew, meId, onOpenPrint }: { crew: Crew; meId: st
           </ul>
         </div>
       ))}
+      {admin && <RemoveCrew crew={crew} jobs={jobs.length} onRemoved={onRemoved} />}
       {report && <Report job={report} onClose={() => setReport(null)} />}
     </div>
   )
