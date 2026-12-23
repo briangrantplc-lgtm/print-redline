@@ -18,7 +18,8 @@ export function rememberCrew(crewName: string, typed: string) {
 /** A terminal on the print, with its tail's start and end tic marks so far. */
 const CABLE_SIZES = ['12F', '24F', '48F', '96F', '144F', '288F', '432F']
 
-export type TermInfo = { loc: Loc; name: string; start: number | null; end: number | null }
+export type TermInfo = { loc: Loc; name: string; start: number | null; end: number | null
+  at: string | null }   // the splice its tail ends at now; null: free to end at any splice
 /** A cable added at a pole or splice, named so its tic marks at other pins add up as one cable. */
 export type CableInfo = { key: string; size: string; label: string }
 const isUuid = (k: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(k)
@@ -73,16 +74,16 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
   const [notes, setNotes] = useLiveField(noted?.notes ?? '')
   const [msg, setMsg] = useState<string | null>(null)
   // Splice: the terminals whose tails end here, and the end tic mark typed for each.
-  // Listed: terminals already ending here, plus every terminal not yet tied to a splice.
+  // Listed: terminals already ending here, plus every terminal free to end at any splice.
   const [gone, setGone] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const listed = terminals
-    .filter((t) => (t.loc.callout?.ends_at === loc.id || !t.loc.callout?.ends_at) && !dropped.includes(t.loc.id))
-    .sort((a, b) => (a.loc.callout?.ends_at === loc.id ? 0 : 1) - (b.loc.callout?.ends_at === loc.id ? 0 : 1)
+    .filter((t) => (t.at === loc.id || !t.at) && !dropped.includes(t.loc.id))
+    .sort((a, b) => (a.at === loc.id ? 0 : 1) - (b.at === loc.id ? 0 : 1)
       || (a.loc.page === loc.page ? 0 : 1) - (b.loc.page === loc.page ? 0 : 1)
       || a.name.localeCompare(b.name, undefined, { numeric: true }))
   const [ends, setEnds] = useState<Record<string, string>>({})
-  const savedEnd = (t: TermInfo) => (t.loc.callout?.ends_at === loc.id ? t.end : null)
+  const savedEnd = (t: TermInfo) => (t.at === loc.id ? t.end : null)
   const endText = (t: TermInfo) => ends[t.loc.id] ?? text(savedEnd(t))
 
   /** Next free name for a new cable of this size on the print: 144 A, 144 B, ... */
@@ -246,6 +247,7 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
       if (was !== null) {
         const here = allEntries.filter((e) => e.location_id === t.loc.id)
         edits.number(here, 'reading_out', end); edits.tail(here)
+        if (end === null) link(t, false) // end mark cleared: free for the right splice
         continue
       }
       if (t.loc.callout?.ends_at !== loc.id) link(t, true)
@@ -292,7 +294,7 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
             <b>Terminals at this splice <span className="muted small">type each end tic mark</span></b>
             {!listed.length && <p className="muted small">No terminal pins waiting for an end mark. Drop terminal pins with their starting tic marks first.</p>}
             {listed.map((t) => {
-              const here = t.loc.callout?.ends_at === loc.id
+              const here = t.at === loc.id
               const end = num(endText(t))
               const len = end != null && t.start != null && Number.isFinite(end) ? Math.abs(end - t.start) : null
               return (

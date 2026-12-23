@@ -171,3 +171,12 @@ export function tailEnd(entries: Entry[], termId: string): number | null {
   const l = latest(entries.filter((e) => e.location_id === termId && !e.deleted), (e) => e.reading_out != null)
   return l.length ? l[l.length - 1].reading_out! : null
 }
+
+/**
+ * The splice a terminal's tail ends at now, or null when it is free to end at any splice: it was never tied to one,
+ * its end mark was cleared or deleted, or the splice pin is gone. Works from the marks, so a leftover tie can't hide it.
+ */
+export function tailSplice(term: Loc, locs: Loc[], end: number | null): string | null {
+  const at = term.callout?.ends_at
+  return at && end != null && locs.some((l) => l.id === at && l.kind === 'splice' && !l.deleted) ? at : null
+}
