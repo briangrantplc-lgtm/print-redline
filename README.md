@@ -2,7 +2,7 @@
 
 Crew redlining app for as-built fiber construction prints. Works in any browser on desktop, phone and tablet, and can be installed to the home screen.
 
-- **Logins** come from the office. Admins add crews, add people with a username (or email) and password, set new passwords, and remove people or whole crews, all under **People and logins**. There is no sign-up and no invite code. Everyone can change their own password. Enforced by `0009_admin_logins.sql`; the parts that need the secret key run in `supabase/functions/crew-logins`.
+- **Logins** come from the office. Admins add crews, add people with a username (or email) and password, set new passwords, and remove people or whole crews, all under **People and logins**. Removing a person or a crew deletes none of their work: a removed crew closes for its people, and admins still open it under **Removed crews** and can bring it back. There is no sign-up and no invite code. Everyone can change their own password. Enforced by `0009_admin_logins.sql`; the parts that need the secret key run in `supabase/functions/crew-logins`.
 - Upload a print (multi-page PDF) to a job. Everyone on the crew sees it.
 - **Roles:** an **Admin** has everything (jobs, prints, reports, exports, billing, roles). **Crew** can only open prints and enter or change redlines, pins, runs and footage. Whoever creates the crew is always an admin, and admins assign the rest under **People and logins**. Enforced in the database by `0007_admin_crew_roles.sql`.
 - Redline with pen, line, arrow, revision cloud, strike-out and text (red by default).

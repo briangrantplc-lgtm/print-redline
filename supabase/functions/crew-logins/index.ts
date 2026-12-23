@@ -1,4 +1,4 @@
-// Creates logins, sets passwords and removes crews for admins.
+// Creates logins and sets passwords for admins.
 // These need the project's secret key, which Supabase gives this function and which never reaches the app.
 // Every request is first checked in the database as the person who sent it (0009_admin_logins.sql).
 // Deploy in Supabase: Edge Functions -> Deploy a new function -> Via Editor, named crew-logins. Keep "Verify JWT" on.
@@ -66,37 +66,8 @@ async function setPassword(asCaller: SupabaseClient, b: Record<string, unknown>)
   return { password_set: true }
 }
 
-async function filesIn(bucket: string, folder: string): Promise<string[]> {
-  const files: string[] = []
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await office.storage.from(bucket).list(folder, { limit: 1000, offset })
-    if (error) throw error
-    for (const f of data) {
-      const path = `${folder}/${f.name}`
-      if (f.id) files.push(path)
-      else files.push(...await filesIn(bucket, path))
-    }
-    if (data.length < 1000) return files
-  }
-}
-
-async function removeCrew(asCaller: SupabaseClient, b: Record<string, unknown>) {
-  await ask(asCaller, 'remove_crew', { c: b.crew })
-  // The crew is gone and nobody can open its files any more, so a failure here only leaves unused files behind.
-  for (const bucket of ['prints', 'billing']) {
-    try {
-      const files = await filesIn(bucket, String(b.crew))
-      for (let i = 0; i < files.length; i += 100) {
-        const { error } = await office.storage.from(bucket).remove(files.slice(i, i + 100))
-        if (error) throw error
-      }
-    } catch (e) { console.error(`Files left in ${bucket}/${b.crew}`, e) }
-  }
-  return {}
-}
-
 const actions: Record<string, (asCaller: SupabaseClient, b: Record<string, unknown>) => Promise<unknown>> = {
-  add_person: addPerson, set_password: setPassword, remove_crew: removeCrew,
+  add_person: addPerson, set_password: setPassword,
 }
 
 Deno.serve(async (req) => {

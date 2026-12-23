@@ -41,7 +41,6 @@ export function suggestPassword(): string {
 type Request =
   | { action: 'add_person'; crew: string; name: string; email: string; password: string; role: 'admin' | 'crew' }
   | { action: 'set_password'; crew: string; member: string; password: string }
-  | { action: 'remove_crew'; crew: string }
 
 /** Ask supabase/functions/crew-logins to do something that needs an admin. Throws a message to show. */
 export async function office(request: Request): Promise<{ password_set?: boolean }> {

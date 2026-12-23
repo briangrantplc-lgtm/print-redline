@@ -6,6 +6,15 @@
 -- Safe to run more than once.
 -- Run in Supabase: SQL Editor -> New query -> paste -> Run (after 0008).
 
+alter table public.crews add column if not exists removed_at timestamptz;
+
+-- Every rule about who can open or change a crew's work goes through this. Once a crew is removed, only its admins pass.
+create or replace function public.is_crew_member(c uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from crew_members m join crews w on w.id = m.crew_id
+                  where m.crew_id = c and m.user_id = auth.uid() and (w.removed_at is null or m.role in ('owner','admin')));
+$$;
+
 -- An admin of any crew can start a new one. So can the first person in an empty app.
 create or replace function public.can_add_crew() returns boolean
 language sql stable security definer set search_path = public as $$
@@ -36,7 +45,10 @@ create or replace function public.find_login(c uuid, login text) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not is_crew_admin(c) then raise exception 'Only an admin can add people'; end if;
-  return (select jsonb_build_object('id', u.id, 'on_a_crew', exists (select 1 from crew_members m where m.user_id = u.id))
+  -- Being plain crew on a removed crew opens nothing, so it doesn't count.
+  return (select jsonb_build_object('id', u.id, 'on_a_crew', exists (
+              select 1 from crew_members m join crews w on w.id = m.crew_id
+               where m.user_id = u.id and (w.removed_at is null or m.role in ('owner','admin'))))
             from auth.users u where lower(u.email) = lower(trim(login)) limit 1);
 end $$;
 
@@ -68,25 +80,25 @@ create or replace function public.can_set_password(c uuid, member uuid) returns 
 language sql stable security definer set search_path = public as $$
   select is_crew_admin(c) and member <> auth.uid()
     and exists (select 1 from crew_members where crew_id = c and user_id = member)
-    and not exists (select 1 from crew_members where user_id = member and (role = 'owner' or not is_crew_admin(crew_id)));
+    and not exists (select 1 from crew_members m join crews w on w.id = m.crew_id
+                     where m.user_id = member and (m.role = 'owner' or not is_crew_admin(m.crew_id))
+                       and (w.removed_at is null or m.role in ('owner','admin')));
 $$;
 
--- Deletes a crew with its jobs, prints, redlines, footage and billing. The logins stay.
-create or replace function public.remove_crew(c uuid) returns void
+-- Removing a crew deletes nothing. Its people can't open it any more, but admins still can, and can bring it back.
+create or replace function public.set_crew_removed(c uuid, removed boolean) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_crew_admin(c) then raise exception 'Only an admin can remove a crew'; end if;
-  if not exists (select 1 from crew_members where user_id = auth.uid() and crew_id <> c and role in ('owner','admin')) then
-    raise exception 'This is the only crew you run. Add another crew first, then remove this one';
-  end if;
-  -- Entries go first: deleting a pin or run they point at would write to their billing history as it is being deleted.
-  delete from entries where print_id in (select p.id from prints p join jobs j on j.id = p.job_id where j.crew_id = c);
-  delete from crews where id = c;
+  if not is_crew_admin(c) then raise exception 'Only an admin can remove a crew or bring it back'; end if;
+  update crews set removed_at = case when removed then coalesce(removed_at, now()) end where id = c;
 end $$;
+
+-- An earlier version of this file had a function that deleted a crew and all its work.
+drop function if exists public.remove_crew(uuid);
 
 revoke execute on function public.can_add_crew(), public.crew_logins(uuid), public.find_login(uuid, text),
   public.add_member(uuid, uuid, text, text), public.remove_member(uuid, uuid), public.can_set_password(uuid, uuid),
-  public.remove_crew(uuid) from public, anon;
+  public.set_crew_removed(uuid, boolean) from public, anon;
 grant execute on function public.can_add_crew(), public.crew_logins(uuid), public.find_login(uuid, text),
   public.add_member(uuid, uuid, text, text), public.remove_member(uuid, uuid), public.can_set_password(uuid, uuid),
-  public.remove_crew(uuid) to authenticated;
+  public.set_crew_removed(uuid, boolean) to authenticated;
