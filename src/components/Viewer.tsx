@@ -89,6 +89,8 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
 
   const [reads, setReads] = useState<Map<number, PageRead>>(new Map())
   const [openLoc, setOpenLoc] = useState<string | null>(null)
+  const [moving, setMoving] = useState<string | null>(null)   // pin waiting for its new spot
+  const downAt = useRef<{ x: number; y: number } | null>(null)
   const [runDraft, setRunDraft] = useState<RunPoint[] | null>(null)
   const [editRun, setEditRun] = useState<{ run: Run; isNew: boolean } | null>(null)
   const [teachBox, setTeachBox] = useState<{ a: Pt; b: Pt } | null>(null)
@@ -131,7 +133,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     doc.getPage(pageNo).then((p) => {
       if (!alive) return
       const vp = p.getViewport({ scale: 1 })
-      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(pendingSelect.current); pendingSelect.current = null; setRunDraft(null)
+      setPage(p); setSize({ w: vp.width, h: vp.height }); setSelected(pendingSelect.current); pendingSelect.current = null; setRunDraft(null); setMoving(null)
       readPage(p).then((r) => alive && setReads((m) => new Map(m).set(pageNo, r))).catch(() => {})
       const el = stage.current!
       setZoom(Math.min(el.clientWidth / vp.width, el.clientHeight / vp.height) * 0.98)
@@ -218,6 +220,25 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     return () => el.removeEventListener('wheel', h)
   }, [zoom, zoomAt])
 
+  // On a touch screen, the tap that opens a box also "clicks" whatever part of the box lands under the finger. Drop that click.
+  useEffect(() => {
+    let onPrint = false
+    const inStage = (e: Event) => !!stage.current?.contains(e.target as Node)
+    const down = (e: Event) => { onPrint = inStage(e) }
+    const drop = (e: MouseEvent) => {
+      if (onPrint && e.detail > 0 && !inStage(e)) { e.preventDefault(); e.stopPropagation() }
+      if (e.type === 'click') onPrint = false
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('mousedown', drop, true)
+    document.addEventListener('click', drop, true)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('mousedown', drop, true)
+      document.removeEventListener('click', drop, true)
+    }
+  }, [])
+
   function toPdf(e: { clientX: number; clientY: number }): Pt {
     const r = inner.current!.getBoundingClientRect()
     return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]
@@ -227,6 +248,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     if (textAt) return
     ;(e.target as Element).setPointerCapture?.(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    downAt.current = pointers.current.size === 1 ? { x: e.clientX, y: e.clientY } : null
     if (pointers.current.size === 2) {
       setDraft(null); panLast.current = null
       const [a, b] = [...pointers.current.values()]
@@ -278,6 +300,11 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     if (pointers.current.size < 2) pinch.current = null
     if (wasPinch) return
     panLast.current = null
+    // Moving a pin: a tap sets its new spot, a drag still slides the print.
+    if (moving && e.type === 'pointerup') {
+      if (downAt.current && Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y) < 8) movePin(toPdf(e))
+      return
+    }
     if (tool === 'text' && e.type === 'pointerup') { setTextAt(toPdf(e)); setTextVal(''); return }
     if ((tool === 'pole' || tool === 'terminal' || tool === 'splice') && e.type === 'pointerup') { addPin(toPdf(e), tool); return }
     if (tool === 'run' && e.type === 'pointerup') { addRunPoint(toPdf(e)); return }
@@ -358,6 +385,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
   const names = useMemo(() => locNames(locs.rows), [locs.rows])
   const pageCallouts = useMemo(() => layoutPage(pageLocs, entries.rows, drag, locs.rows), [pageLocs, entries.rows, drag])
   const snapR = 22 / zoom
+  const picking = tool === 'pan' && !moving
 
   /* Drag a callout box to tidy the redline; a tap without moving opens the pin. */
   function startDrag(e: React.PointerEvent, l: Loc, b: CalloutBox) {
@@ -402,6 +430,16 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
     const loc: Loc = { id: crypto.randomUUID(), print_id: print.id, page: pageNo, kind, label, x: at[0], y: at[1], source: 'manual', symbol_id: null }
     locs.save(loc)
     setOpenLoc(loc.id)
+  }
+
+  /** Put a pin in a new spot. Its callout boxes and the cable runs through it move along. */
+  function movePin([x, y]: Pt) {
+    const l = locs.rows.find((r) => r.id === moving)
+    setMoving(null)
+    if (!l) return
+    locs.save({ ...l, x, y })
+    const through = runs.rows.filter((r) => r.points.some((p) => p.loc === l.id))
+    if (through.length) runs.save(through.map((r) => ({ ...r, points: r.points.map((p) => (p.loc === l.id ? { ...p, x, y } : p)) })))
   }
 
   function addRunPoint(p: Pt) {
@@ -503,8 +541,8 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         <button onClick={onBack} aria-label="Back">‹ Jobs</button>
         <div className="vtitle"><b>{job.name}</b> <span className="muted">{print.file_name}</span></div>
         <div className="seg" role="tablist">
-          <button className={mode === 'markup' ? 'on' : ''} onClick={() => { setMode('markup'); setTool('pan'); setRunDraft(null) }}>Redline</button>
-          <button className={mode === 'footage' ? 'on' : ''} onClick={() => { setMode('footage'); setTool('pan'); setSelected(null) }}>Footage</button>
+          <button className={mode === 'markup' ? 'on' : ''} onClick={() => { setMode('markup'); setTool('pan'); setRunDraft(null); setMoving(null) }}>Redline</button>
+          <button className={mode === 'footage' ? 'on' : ''} onClick={() => { setMode('footage'); setTool('pan'); setSelected(null); setMoving(null) }}>Footage</button>
         </div>
         <div className="pager">
           <button disabled={pageNo <= 1} onClick={() => setPageNo(pageNo - 1)} aria-label="Previous page">◀</button>
@@ -523,7 +561,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
 
       <div className="stage" ref={stage} onScroll={handleScroll}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-        onContextMenu={(e) => e.preventDefault()} style={{ cursor: tool === 'pan' ? 'grab' : 'crosshair' }}>
+        onContextMenu={(e) => e.preventDefault()} style={{ cursor: picking ? 'grab' : 'crosshair' }}>
         {err && <p className="msg">Couldn't open print: {err}</p>}
         {!doc && !err && <p className="muted pad">Loading print…</p>}
         {size && (
@@ -533,13 +571,13 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
             <svg viewBox={`0 0 ${size.w} ${size.h}`} className="overlay">
               {onPage.map((r) => (
                 <Shape key={r.id} r={r} selected={r.id === selected}
-                  onSelect={tool === 'pan' && mode === 'markup' ? () => setSelected(r.id) : undefined} />
+                  onSelect={picking && mode === 'markup' ? () => setSelected(r.id) : undefined} />
               ))}
               {draft && <Shape r={{ ...draft, id: 'draft', print_id: print.id }} />}
               {pageCallouts.map(({ loc: l, box: b }) => (
-                <g key={`${l.id}:${b.key}`} className="callout" style={{ cursor: tool === 'pan' ? 'move' : undefined }}
-                  onPointerDown={tool === 'pan' ? (e) => startDrag(e, l, b) : undefined}
-                  onPointerMove={tool === 'pan' ? moveDrag : undefined} onPointerUp={tool === 'pan' ? endDrag : undefined} onPointerCancel={tool === 'pan' ? endDrag : undefined}>
+                <g key={`${l.id}:${b.key}`} className="callout" style={{ cursor: picking ? 'move' : undefined }}
+                  onPointerDown={picking ? (e) => startDrag(e, l, b) : undefined}
+                  onPointerMove={picking ? moveDrag : undefined} onPointerUp={picking ? endDrag : undefined} onPointerCancel={picking ? endDrag : undefined}>
                   <polyline points={b.leader.map((p) => p.join(',')).join(' ')} fill="none" stroke={CALLOUT.leader} strokeWidth={CALLOUT.leaderW} />
                   <polyline points={b.arrow.map((p) => p.join(',')).join(' ')} fill="none" stroke={CALLOUT.leader} strokeWidth={CALLOUT.leaderW} />
                   <rect x={b.x0} y={b.y0} width={b.x1 - b.x0} height={b.y1 - b.y0} fill={CALLOUT.fill} />
@@ -562,7 +600,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
               })}
               {mode === 'footage' && (() => {
                 const pr = clamp(9 / zoom, 3, 12), sw = clamp(2 / zoom, 0.8, 3), fs = clamp(11 / zoom, 6, 16)
-                const tappable = tool === 'pan' || tool === 'pole' || tool === 'terminal' || tool === 'splice'
+                const tappable = picking || tool === 'pole' || tool === 'terminal' || tool === 'splice'
                 return (
                   <g>
                     {pageRuns.map((r) => {
@@ -574,7 +612,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
                       return (
                         <g key={r.id}>
                           <polyline points={pts} fill="none" stroke={c} strokeWidth={sw * 3} strokeOpacity={0.45} strokeLinejoin="round" strokeLinecap="round" />
-                          {tool === 'pan' && <polyline points={pts} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16 / zoom} style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                          {picking && <polyline points={pts} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16 / zoom} style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
                             onPointerDown={(e) => { e.stopPropagation(); setEditRun({ run: r, isNew: false }) }} />}
                           <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - pr} fill={c} fontSize={fs} fontWeight="bold" textAnchor="middle" stroke="#fff" strokeWidth={fs / 5} paintOrder="stroke">
                             {r.cable_size}{r.planned_ft ? ` · ${r.planned_ft}'` : ''}
@@ -629,7 +667,12 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         )}
       </div>
 
-      {mode === 'footage' ? (
+      {moving ? (
+      <div className="tools">
+        <span className="hint">Tap the new spot for <b>{names.get(moving) ?? 'the pin'}</b></span>
+        <button onClick={() => setMoving(null)}>Cancel</button>
+      </div>
+      ) : mode === 'footage' ? (
       <div className="tools">
         {FOOTAGE_TOOLS.map((t) => (
           <button key={t.id} className={tool === t.id ? 'tool on' : 'tool'} onClick={() => { setTool(t.id); if (t.id !== 'run') setRunDraft(null) }} title={t.label} aria-label={t.label}>
@@ -683,7 +726,7 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
             <TerminalDialog key={l.id} loc={l} name={names.get(l.id) ?? ''} entries={entries.rows.filter((e) => e.location_id === l.id)}
               splices={locs.rows.filter((x) => x.kind === 'splice' && !x.deleted)} names={names} start={me_?.start ?? null} end={me_?.end ?? null}
               me={me} crewName={crewName} onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
-              onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
+              onDeleteEntry={(e) => entries.remove(e)} onMove={() => { setTool('pan'); setMoving(l.id) }} onClose={() => setOpenLoc(null)} />
           )
         }
         // Cables named at poles and splices on this print, the most recently marked first.
@@ -694,9 +737,9 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
           .map(([key, e]) => ({ key, size: e.cable_size ?? '', label: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(key) ? `${e.cable_size ?? 'Cable'} at ${names.get(e.location_id ?? '') ?? 'a splice'}` : key }))
         return (
           <PinDialog terminals={terms} cables={cables} key={l.id} loc={l} name={names.get(l.id) ?? ''} runs={runs.rows.filter((r) => r.page === l.page && r.points.some((p) => p.loc === l.id))}
-            names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} readingAt={(id, run) => lastReading(entries.rows, id, run)} sizes={printSizes} me={me} crewName={crewName}
+            names={names} entries={entries.rows.filter((e) => e.location_id === l.id)} allEntries={entries.rows} readingAt={(id, run) => lastReading(entries.rows, id, run)} sizes={printSizes} me={me} crewName={crewName}
             onSaveLoc={(x) => locs.save(x)} onDeleteLoc={() => locs.remove(l)} onSaveEntries={(es) => entries.save(es)}
-            onDeleteEntry={(e) => entries.remove(e)} onClose={() => setOpenLoc(null)} />
+            onDeleteEntry={(e) => entries.remove(e)} onMove={() => { setTool('pan'); setMoving(l.id) }} onClose={() => setOpenLoc(null)} />
         )
       })()}
       {editRun && (() => {

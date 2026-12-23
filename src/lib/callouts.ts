@@ -1,4 +1,5 @@
 import type { Callout, Entry, Loc, Offset, Pt } from './types'
+import { newestWith } from './edits'
 
 /**
  * Middletown-style as-built callouts: a yellow box with black Helvetica text beside each
@@ -35,17 +36,24 @@ const count = (size: string | null) => {
   return m ? `${m[1]}CT` : size || ''
 }
 
+const cableOf = (e: Entry) => e.cable_key ?? e.run_id ?? e.cable_size ?? ''
 /** Latest entry for each cable at a pin (by run, else cable size), oldest group first. */
 function latest(entries: Entry[], has: (e: Entry) => boolean) {
   const sorted = [...entries].filter(has).sort((a, b) => (a.work_date + (a.created_at ?? '')).localeCompare(b.work_date + (b.created_at ?? '')))
   const m = new Map<string, Entry>()
-  for (const e of sorted) { const k = e.cable_key ?? e.run_id ?? e.cable_size ?? ''; m.delete(k); m.set(k, e) }
+  for (const e of sorted) { const k = cableOf(e); m.delete(k); m.set(k, e) }
   return [...m.values()]
 }
 
 /** The text of a pin's callout(s), built from what the crew entered (or typed over by hand). */
 export function calloutText(loc: Loc, entries: Entry[], allLocs: Loc[] = []): Record<CalloutKey, string[]> {
   const mine = entries.filter((e) => e.location_id === loc.id && !e.deleted)
+  // A cable's marks may have been entered at different times: show the latest of each.
+  const whole = (e: Entry): Entry => {
+    const same = mine.filter((x) => cableOf(x) === cableOf(e))
+    const last = (f: 'reading' | 'reading_out' | 'coil_in' | 'coil_out') => newestWith(same, (x) => x[f] != null)?.[f] ?? null
+    return { ...e, reading: last('reading'), reading_out: last('reading_out'), coil_in: last('coil_in'), coil_out: last('coil_out') }
+  }
   const coils = latest(mine, (e) => e.coil_in != null || e.coil_out != null)
   const coilLines = (e: Entry) => [`IN:${fmt(e.coil_in)}`, `OUT:${fmt(e.coil_out)}`]
   let main: string[] = []
@@ -53,7 +61,7 @@ export function calloutText(loc: Loc, entries: Entry[], allLocs: Loc[] = []): Re
 
   if (loc.kind === 'splice') {
     // e.g. 144CT / P.1850 / T.1750, or 144CT / IN:3246 / OUT:3346 for a coil in the splice
-    for (const e of latest(mine, (e) => e.reading != null || e.reading_out != null || e.coil_in != null || e.coil_out != null)) {
+    for (const e of latest(mine, (e) => e.reading != null || e.reading_out != null || e.coil_in != null || e.coil_out != null).map(whole)) {
       main.push(count(e.cable_size))
       if (e.reading != null || e.reading_out != null) main.push(`P.${fmt(e.reading)}`, `T.${fmt(e.reading_out)}`)
       if (e.coil_in != null || e.coil_out != null) main.push(...coilLines(e))
@@ -63,7 +71,7 @@ export function calloutText(loc: Loc, entries: Entry[], allLocs: Loc[] = []): Re
     const id = loc.kind === 'terminal' && loc.label ? `${loc.label.trim()}:` : ''
     // One cable: just its mark. Several cables on the pole: each cable's count over its mark, like a splice.
     main = reads.length > 1 && !id ? reads.flatMap((e) => [count(e.cable_size), fmt(e.reading)]) : reads.map((e) => `${id}${e.reading}`)
-    if (coils.length) coil = coilLines(coils[coils.length - 1])
+    if (coils.length) coil = coilLines(whole(coils[coils.length - 1]))
   }
 
   // At a splice, the end tic mark of every terminal tail that runs back to it, e.g. C1:4174
