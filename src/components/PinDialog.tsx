@@ -5,8 +5,12 @@ import type { Entry, Loc, LocKind, Run } from '../lib/types'
 export const KIND_NAME: Record<LocKind, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
 export const today = () => new Date().toLocaleDateString('en-CA') // YYYY-MM-DD in local time
 
-export function rememberedCrew(fallback: string) {
-  return localStorage.getItem('crew-name') || fallback
+/** The crew name last typed while working as this crew. Kept per crew, so footage never defaults to another crew's name. */
+export function rememberedCrew(crewName: string) {
+  return localStorage.getItem(`crew-name:${crewName}`) || crewName
+}
+export function rememberCrew(crewName: string, typed: string) {
+  localStorage.setItem(`crew-name:${crewName}`, typed.trim())
 }
 
 /** A terminal on the print, with its tail's start and end tic marks so far. */
@@ -133,10 +137,10 @@ export default function PinDialog({ loc, name, runs, names, entries, readingAt, 
     for (const k of gone) for (const e of entries.filter((e) => (e.cable_key ?? (e.run_id ? `run:${e.run_id}` : `size:${e.cable_size}`)) === k)) onDeleteEntry(e)
     const c = num(coil) ?? autoCoil()
     if (!filled.length && c === null && num(coilIn) === null && num(coilOut) === null && !notes.trim()) {
-      if (tailEntries.length) { localStorage.setItem('crew-name', crew.trim()); onSaveEntries(tailEntries) }
+      if (tailEntries.length) { rememberCrew(crewName, crew); onSaveEntries(tailEntries) }
       onClose(); return
     }
-    localStorage.setItem('crew-name', crew.trim())
+    rememberCrew(crewName, crew)
     const base = {
       print_id: loc.print_id, location_id: loc.id, page: loc.page, work_date: date, crew_name: crew.trim() || null,
       author: me.id, author_name: me.name, created_at: new Date().toISOString(),

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import type { Crew } from '../lib/types'
+import AddCrew from './AddCrew'
+import { Handout, type Given } from './Handout'
 
 export default function Crews({ onOpen }: { onOpen: (c: Crew) => void }) {
   const [crews, setCrews] = useState<Crew[] | null>(null)
   const [canAdd, setCanAdd] = useState(false)
-  const [newName, setNewName] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [given, setGiven] = useState<Given | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
   async function load() {
@@ -18,15 +21,6 @@ export default function Crews({ onOpen }: { onOpen: (c: Crew) => void }) {
     setCanAdd(can.data === true)
   }
   useEffect(() => { load() }, [])
-
-  async function create(e: React.FormEvent) {
-    e.preventDefault()
-    setMsg(null)
-    const { error } = await supabase.from('crews').insert({ name: newName.trim() })
-    if (error) return setMsg(error.message)
-    setNewName('')
-    load()
-  }
 
   const active = crews?.filter((c) => !c.removed_at) ?? []
   const removed = crews?.filter((c) => c.removed_at) ?? []
@@ -41,13 +35,9 @@ export default function Crews({ onOpen }: { onOpen: (c: Crew) => void }) {
           {active.map((c) => <li key={c.id}><button onClick={() => onOpen(c)}>{c.name}</button></li>)}
         </ul>
       )}
-      {canAdd && <>
-        <form className="row" onSubmit={create}>
-          <input placeholder="New crew name" aria-label="New crew name" value={newName} onChange={(e) => setNewName(e.target.value)} required />
-          <button>Add crew</button>
-        </form>
-        <p className="muted small">Open a crew to add its people and give them logins.</p>
-      </>}
+      {given && <Handout given={given} onClose={() => setGiven(null)} />}
+      {canAdd && <button className="primary addperson" onClick={() => { setGiven(null); setMsg(null); setAdding(true) }}>Add crew</button>}
+      {adding && <AddCrew crews={crews ?? []} onClose={() => setAdding(false)} onAdded={(g, notes) => { setAdding(false); setGiven(g); load(); setMsg(notes.join(' ') || null) }} />}
       {removed.length > 0 && (
         <details className="members">
           <summary>Removed crews ({removed.length})</summary>

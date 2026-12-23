@@ -142,7 +142,10 @@ button.danger { border-color: var(--red); color: var(--red); }
 .member { flex-wrap: wrap; }
 .member > .grow { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 .member .login { display: block; }
-.addperson { margin-top: 10px; }
+.addperson { margin-top: 10px; align-self: flex-start; }
+.shared { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.shared .chip { display: inline-flex; align-items: center; gap: 6px; background: #f3f3f3; }
+.shared .chip button { min-height: 28px; }
 .handout { margin-top: 10px; padding: 12px; border: 1px solid var(--red); border-radius: 10px; background: #fff; }
 .handout p { margin: 0; }
 .handout pre { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.5 ui-monospace, Consolas, monospace; user-select: all; }
