@@ -15,7 +15,7 @@ import Report from './Report'
 import { buildChangesWorkbook, locNames } from '../lib/report'
 import { changeNumbers, guessType, nearbyText } from '../lib/changes'
 import { buildRedlinedPdf } from '../lib/exportPdf'
-import { CALLOUT, layoutPage, lastReading, tailEnd, tailStart, type CalloutBox, type CalloutKey } from '../lib/callouts'
+import { CALLOUT, layoutPage, lastReading, tailEnd, tailSplice, tailStart, type CalloutBox, type CalloutKey } from '../lib/callouts'
 import type { Callout, Offset } from '../lib/types'
 import TerminalDialog from './TerminalDialog'
 import ChangeDialog from './ChangeDialog'
@@ -719,7 +719,10 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         const l = locs.rows.find((x) => x.id === openLoc)
         if (!l) return null
         const terms: TermInfo[] = locs.rows.filter((t) => t.kind === 'terminal' && !t.deleted)
-          .map((t) => ({ loc: t, name: names.get(t.id) ?? t.label ?? 'Terminal', start: tailStart(entries.rows, t.id), end: tailEnd(entries.rows, t.id) }))
+          .map((t) => {
+            const end = tailEnd(entries.rows, t.id)
+            return { loc: t, name: names.get(t.id) ?? t.label ?? 'Terminal', start: tailStart(entries.rows, t.id), end, at: tailSplice(t, locs.rows, end) }
+          })
         if (l.kind === 'terminal') {
           const me_ = terms.find((t) => t.loc.id === l.id)
           return (
