@@ -42,13 +42,16 @@ type Request =
   | { action: 'add_person'; crew: string; name: string; email: string; password: string; role: 'admin' | 'crew' }
   | { action: 'set_password'; crew: string; member: string; password: string }
 
+/** The name supabase/functions/crew-logins was deployed under in Supabase. A function can't be renamed there. */
+const FUNCTION_NAME = 'smart-api'
+
 /** Ask supabase/functions/crew-logins to do something that needs an admin. Throws a message to show. */
 export async function office(request: Request): Promise<{ password_set?: boolean }> {
-  const { data, error } = await supabase.functions.invoke('crew-logins', { body: request })
+  const { data, error } = await supabase.functions.invoke(FUNCTION_NAME, { body: request })
   if (!error) return data
   if (error instanceof FunctionsHttpError) {
     const res = error.context as Response
-    if (res.status === 404) throw new Error("Logins aren't set up in Supabase yet. The crew-logins function still has to be added.")
+    if (res.status === 404) throw new Error(`Logins aren't set up in Supabase yet. The ${FUNCTION_NAME} function is missing.`)
     const body = await res.json().catch(() => null)
     throw new Error(body?.error ?? 'Something went wrong. Try again')
   }

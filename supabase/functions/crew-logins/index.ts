@@ -1,7 +1,7 @@
 // Creates logins and sets passwords for admins.
 // These need the project's secret key, which Supabase gives this function and which never reaches the app.
 // Every request is first checked in the database as the person who sent it (0009_admin_logins.sql).
-// Deploy in Supabase: Edge Functions -> Deploy a new function -> Via Editor, named crew-logins. Keep "Verify JWT" on.
+// Deploy in Supabase: Edge Functions -> Deploy a new function -> Via Editor, named smart-api (FUNCTION_NAME in src/lib/logins.ts). Keep "Verify JWT" on.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 
 const url = Deno.env.get('SUPABASE_URL')!
