@@ -18,7 +18,7 @@ Crew redlining app for as-built fiber construction prints. Works in any browser 
 
 ## Setup
 
-1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, … `0009`), and run it. Then **Edge Functions → Deploy a new function → Via Editor**, name it `crew-logins`, paste `supabase/functions/crew-logins/index.ts` and deploy.
+1. In Supabase, open **SQL Editor → New query**, paste each file in `supabase/migrations/` in order (`0001`, `0002`, … `0009`), and run it. Then **Edge Functions → Deploy a new function → Via Editor**, name it `smart-api` (the name the app calls, `FUNCTION_NAME` in `src/lib/logins.ts`), paste `supabase/functions/crew-logins/index.ts` and deploy.
    For a new project, add your own login under **Authentication → Users → Add user**. The first person to sign in can add the first crew.
 2. Copy `.env.example` to `.env` and fill in the Project URL and anon public key.
 3. `npm install` then `npm run dev`.
