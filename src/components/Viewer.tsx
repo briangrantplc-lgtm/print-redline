@@ -16,6 +16,7 @@ import { buildChangesWorkbook, locNames } from '../lib/report'
 import { changeNumbers, guessType, nearbyText } from '../lib/changes'
 import { buildRedlinedPdf } from '../lib/exportPdf'
 import { CALLOUT, layoutPage, lastReading, tailEnd, tailSplice, tailStart, type CalloutBox, type CalloutKey } from '../lib/callouts'
+import { cableBase } from '../lib/edits'
 import type { Callout, Offset } from '../lib/types'
 import TerminalDialog from './TerminalDialog'
 import ChangeDialog from './ChangeDialog'
@@ -734,7 +735,10 @@ export default function Viewer({ print, job, crewName, me, onBack }: {
         }
         // Cables named at poles and splices on this print, the most recently marked first.
         const byKey = new Map<string, Entry>()
-        for (const e of entries.rows) if (e.cable_key && !e.deleted && (!byKey.has(e.cable_key) || (e.work_date + (e.created_at ?? '')) > (byKey.get(e.cable_key)!.work_date + (byKey.get(e.cable_key)!.created_at ?? '')))) byKey.set(e.cable_key, e)
+        for (const e of entries.rows) if (e.cable_key && !e.deleted) {
+          const key = cableBase(e.cable_key), was = byKey.get(key)
+          if (!was || e.work_date + (e.created_at ?? '') > was.work_date + (was.created_at ?? '')) byKey.set(key, e)
+        }
         const cables: CableInfo[] = [...byKey.entries()]
           .sort((a, b) => (b[1].work_date + (b[1].created_at ?? '')).localeCompare(a[1].work_date + (a[1].created_at ?? '')))
           .map(([key, e]) => ({ key, size: e.cable_size ?? '', label: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(key) ? `${e.cable_size ?? 'Cable'} at ${names.get(e.location_id ?? '') ?? 'a splice'}` : key }))

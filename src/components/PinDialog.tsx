@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLiveField } from '../lib/live'
-import { Edits, cableGroup, newestWith, typedFeet } from '../lib/edits'
+import { Edits, cableBase, cableGroup, cablePass, newestWith, nextPass, typedFeet } from '../lib/edits'
 import type { Entry, Loc, LocKind, Run } from '../lib/types'
 
 export const KIND_NAME: Record<LocKind, string> = { pole: 'Pole', terminal: 'Terminal', splice: 'Splice', other: 'Other' }
@@ -29,9 +29,10 @@ type Row = { key: string; run: Run | null; size: string; planned: number | null;
   group: string | null   // the entries saved here for this cable (cableGroup)
   size0: string          // the size as saved
   ft: string; rd: string; rdOut: string   // as shown: the saved number until someone types over it
-  ck?: string | null; auto?: boolean }     // ck: which cable (its name); auto: name picked for it
+  ck?: string | null; auto?: boolean      // ck: which cable (its name); auto: name picked for it
+  ck0?: string | null }                    // the cable as saved, for a row already here
 /** What this person typed over in a row. Fields they haven't touched keep following the crew's changes. */
-type Typed = Partial<Pick<Row, 'ft' | 'rd' | 'rdOut' | 'size'>>
+type Typed = Partial<Pick<Row, 'ft' | 'rd' | 'rdOut' | 'size' | 'ck' | 'auto'>>
 
 /** The box a worker fills in at a pole or terminal: what was placed there, by which crew, on what day. */
 export default function PinDialog({ loc, name, runs, names, entries, allEntries, readingAt, terminals = [], cables = [], sizes, me, crewName, onSaveLoc, onDeleteLoc, onSaveEntries, onDeleteEntry, onMove, onClose }: {
@@ -94,9 +95,15 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
       if (!taken.has(n)) return n
     }
   }
+  const onRow = (rs: Row[], key: string) => rs.some((r) => r.ck && cableBase(r.ck) === key)
+  /** The cable for a row whose size was changed: one of that size not already listed here, else a new one. Never a cable of another size. */
+  const cableOfSize = (rs: Row[], size: string) => {
+    const c = cables.find((x) => x.size === size && !onRow(rs, x.key))
+    return c ? { ck: c.key, size, auto: false } : { ck: newName(size, rs), size, auto: true }
+  }
   /** The cable a new row most likely is: the latest cable on the print not already listed here, else a new one. */
   const nextCable = (rs: Row[], size: string) => {
-    const c = cables.find((x) => !rs.some((r) => r.ck === x.key))
+    const c = cables.find((x) => !onRow(rs, x.key))
     return c ? { ck: c.key, size: c.size, auto: false } : { ck: newName(size, rs), size, auto: true }
   }
   /** What is saved here for a cable: the latest of each number, whichever entry holds it. */
@@ -129,7 +136,7 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
     for (const [group, e] of latestBy) {
       if (gone.includes(group) || savedRows.some((r) => r.group === group)) continue
       const s = savedAt(group), size = e.cable_size ?? ''
-      savedRows.push({ key: `saved:${group}`, run: null, size, size0: size, planned: null, to: null, toId: null, group, ft: text(s.ft), rd: text(s.p), rdOut: text(s.t), ck: e.cable_key ?? null })
+      savedRows.push({ key: `saved:${group}`, run: null, size, size0: size, planned: null, to: null, toId: null, group, ft: text(s.ft), rd: text(s.p), rdOut: text(s.t), ck: e.cable_key ?? null, ck0: e.cable_key ?? null })
     }
   }
   const blank = { run: null, group: null, size0: '', planned: null, to: null, toId: null, ft: '', rd: '', rdOut: '' }
@@ -147,7 +154,12 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
     if (added.some((r) => r.key === k)) setAdded((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)))
     else setTyped((t) => ({ ...t, [k]: { ...t[k], ...(patch as Typed) } }))
   }
-  const cableName = (k: string | null | undefined) => (!k || isUuid(k) ? null : cables.find((c) => c.key === k)?.label ?? k)
+  const cableName = (k: string | null | undefined) => {
+    if (!k || isUuid(k)) return null
+    const base = cableBase(k), n = cablePass(k)
+    return (cables.find((c) => c.key === base)?.label ?? base) + (n > 1 ? ` (pass ${n} here)` : '')
+  }
+  const moved = (r: Row) => !!r.ck0 && r.ck !== r.ck0
 
   const num = (s: string) => (s.trim() === '' ? null : Number(s))
   const bad = [...rows.flatMap((r) => [r.ft, r.rd, r.rdOut]), coil, coilIn, coilOut, ...Object.values(ends)].some((v) => v.trim() !== '' && !Number.isFinite(Number(v)))
@@ -185,9 +197,12 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
       }
       if (s.t !== null && out !== s.t) edits.number(s.here, 'reading_out', out)
       if (s.ft !== null && ft !== s.ft) edits.number(s.here, 'footage', ft, typedFeet)
-      if (r.group && r.size !== r.size0) {
+      if (moved(r)) {
+        // These marks belong to another cable: only this pin's marks go, the rest of the old cable stays as it is.
+        for (const e of s.here) edits.set(e, { cable_key: r.ck, cable_size: r.size })
+      } else if (r.group && r.size !== r.size0) {
         // A named cable is the same cable at every pin it passes.
-        for (const e of r.ck ? allEntries.filter((e) => e.cable_key === r.ck) : s.here) edits.set(e, { cable_size: r.size })
+        for (const e of r.ck ? allEntries.filter((e) => e.cable_key && cableBase(e.cable_key) === cableBase(r.ck!)) : s.here) edits.set(e, { cable_size: r.size })
       }
       // Numbers that weren't: a new entry, for the day and crew above.
       const newMark = (s.p === null && rd !== null) || (s.t === null && out !== null), newFt = s.ft === null && ft !== null
@@ -320,24 +335,29 @@ export default function PinDialog({ loc, name, runs, names, entries, allEntries,
             <div key={r.key} className="entryrow">
               <div className="what">
                 {r.run && !isSplice ? <b>{r.size}</b> : (
-                  <select value={r.size} onChange={(e) => setRow(r.key, r.auto ? { size: e.target.value, ck: newName(e.target.value, rows.filter((x) => x.key !== r.key)) } : { size: e.target.value })} aria-label="Cable size">
+                  <select value={r.size} onChange={(e) => setRow(r.key, r.ck && (r.key.startsWith('add') || moved(r)) ? cableOfSize(rows.filter((x) => x.key !== r.key), e.target.value) : { size: e.target.value })} aria-label="Cable size">
                     {[...new Set([r.size, ...sizes, ...CABLE_SIZES, 'Tail'])].filter(Boolean).map((s) => <option key={s}>{s}</option>)}
                   </select>
                 )}
-                {r.key.startsWith('add') && (
-                  <select value={r.ck ?? ''} aria-label="Which cable" title="Pick the same cable name at every pole it passes"
-                    onChange={(e) => setRow(r.key, e.target.value === '__new' ? { ck: newName(r.size, rows.filter((x) => x.key !== r.key)), auto: true } : { ck: e.target.value, auto: false, size: cables.find((c) => c.key === e.target.value)?.size ?? r.size })}>
-                    <option value={r.ck ?? ''}>{cableName(r.ck) ?? r.ck}{r.auto ? ' (new)' : ''}</option>
-                    {cables.filter((c) => c.key !== r.ck && !rows.some((x) => x.ck === c.key)).sort((a, b) => (a.size === r.size ? 0 : 1) - (b.size === r.size ? 0 : 1) || a.label.localeCompare(b.label, undefined, { numeric: true }))
-                      .map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                {r.ck && (
+                  <select value={r.ck} aria-label="Which cable" title="Pick the same cable name at every pole it passes"
+                    onChange={(e) => {
+                      const v = e.target.value, rest = rows.filter((x) => x.key !== r.key)
+                      setRow(r.key, v === '__new' ? { ck: newName(r.size, rest), auto: true }
+                        : { ck: v, auto: false, size: cables.find((c) => c.key === cableBase(v))?.size ?? r.size })
+                    }}>
+                    <option value={r.ck}>{cableName(r.ck) ?? cables.find((c) => c.key === r.ck)?.label ?? r.size}{r.auto ? ' (new)' : ''}</option>
+                    {/* A cable already listed here can be picked again, for a cable that passes this pin twice. */}
+                    {[...cables].sort((a, b) => (a.size === r.size ? 0 : 1) - (b.size === r.size ? 0 : 1) || a.label.localeCompare(b.label, undefined, { numeric: true }))
+                      .map((c) => ({ c, k: nextPass(c.key, rows.filter((x) => x.key !== r.key).map((x) => x.ck)) })).filter(({ k }) => k !== r.ck)
+                      .map(({ c, k }) => <option key={k} value={k}>{c.label}{cablePass(k) > 1 ? ` (pass ${cablePass(k)} here)` : ''}</option>)}
                     {!r.auto && <option value="__new">New cable</option>}
                   </select>
                 )}
-                {r.key.startsWith('saved:') && cableName(r.ck) && <b className="small">{cableName(r.ck)}</b>}
                 <span className="muted">
                   {isSplice && r.run && r.size !== r.run.cable_size && <>changed from {r.run.cable_size} · </>}
                   {!r.run && r.key.startsWith('add') && r.key !== 'addfree' && 'added cable · '}
-                  {r.run ? `span${r.to ? ` to ${r.to}` : ''}` : isTerm ? 'tail footage' : r.ck ? 'same name at every pin it passes' : 'footage placed'}
+                  {r.run ? `span${r.to ? ` to ${r.to}` : ''}` : isTerm ? 'tail footage' : r.ck ? moved(r) ? 'these marks move to this cable when you save' : r.ck0 && r.size !== r.size0 ? 'size changes at every pin this cable passes' : 'same name at every pin it passes' : 'footage placed'}
                   {r.planned != null && <> · planned <b>{r.planned}'</b></>}
                 </span>
               </div>

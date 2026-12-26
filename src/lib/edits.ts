@@ -14,6 +14,18 @@ export const newestWith = (list: Entry[], has: (e: Entry) => boolean) =>
 
 /** Which cable at a pin an entry is for: a named cable, a drawn run, or just a size. */
 export const cableGroup = (e: Entry) => e.cable_key ?? (e.run_id ? `run:${e.run_id}` : `size:${e.cable_size}`)
+
+/*
+ * A cable can pass the same pole or splice more than once (out one way and back). Each time after the first is saved
+ * under the cable's name plus " #2", " #3", so the pin keeps both sets of marks while they add up as one cable.
+ */
+export const cableBase = (key: string) => key.replace(/ #\d+$/, '')
+export const cablePass = (key: string | null | undefined) => Number(key?.match(/ #(\d+)$/)?.[1] ?? 1)
+/** The name for a cable at a pin where these names are already used: the plain name, or its next pass. */
+export function nextPass(key: string, used: (string | null | undefined)[]) {
+  const base = cableBase(key)
+  for (let n = 1; ; n++) { const k = n === 1 ? base : `${base} #${n}`; if (!used.includes(k)) return k }
+}
 /** Feet typed by hand, with no tic marks. */
 export const typedFeet = (e: Entry) => e.footage != null && e.reading == null && e.reading_out == null
 
