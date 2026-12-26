@@ -1,5 +1,4 @@
 import type { Entry, Loc, Run, TermType } from './types'
-import { cableBase } from './edits'
 
 /**
  * Live footage, worked out from the latest tic marks the crew entered (never a running total):
@@ -13,12 +12,11 @@ import { cableBase } from './edits'
  * A span with no marks at both ends falls back to feet typed by hand for that span.
  *  - Cables added at a pole or splice (not a drawn run) are tied together across pins by their cable name
  *    (entries.cable_key). Their marks are put in order and each gap between neighbours is a span, so the
- *    cable's footage is its highest mark minus its lowest, splice P./T. slack included. A cable that passes a pin
- *    twice has a set of marks there for each pass (see edits.ts).
+ *    cable's footage is its highest mark minus its lowest, splice P./T. slack included.
  */
 
-/** A gap between neighbouring marks of a named cable longer than this is probably a mark on the wrong cable, or a new reel. */
-export const LONG_SPAN_FT = 1000
+/** Neighbouring marks of a named cable further apart than this are probably on two different cables, or two reels. */
+export const LONG_SPAN_FT = 500
 
 export type Who = { date: string; crew: string; worker: string }
 export type SpanCalc = { run: Run; a: Loc | null; b: Loc | null; markA: number | null; markB: number | null; ft: number | null; planned: number | null; how: 'marks' | 'typed' | null; who: Who | null; used: Entry[] }
@@ -93,13 +91,13 @@ export function computeFootage(runs: Run[], locs: Loc[], entries: Entry[], keep:
 
   // Named cables: every tic mark the cable has, at any pin, in order of the marks.
   const named = new Map<string, Entry[]>()
-  for (const e of live) if (e.cable_key && e.location_id) { const k = `${e.print_id}|${cableBase(e.cable_key)}`; named.set(k, [...(named.get(k) ?? []), e]) }
+  for (const e of live) if (e.cable_key && e.location_id) { const k = `${e.print_id}|${e.cable_key}`; named.set(k, [...(named.get(k) ?? []), e]) }
   for (const [k, list] of named) {
     const perLoc = new Map<string, Entry[]>()
-    for (const e of list) { const at = `${e.location_id}|${e.cable_key}`; perLoc.set(at, [...(perLoc.get(at) ?? []), e]) }
+    for (const e of list) perLoc.set(e.location_id!, [...(perLoc.get(e.location_id!) ?? []), e])
     const pts: { loc: Loc | null; mark: number; e: Entry; first: Entry }[] = []
-    for (const here of perLoc.values()) {
-      const loc = locMap.get(here[0].location_id!) ?? null
+    for (const [locId, here] of perLoc) {
+      const loc = locMap.get(locId) ?? null
       if (loc?.deleted) continue
       const ps = here.filter((e) => e.reading != null), ts = here.filter((e) => e.reading_out != null)
       const p = newest(ps), t = newest(ts)

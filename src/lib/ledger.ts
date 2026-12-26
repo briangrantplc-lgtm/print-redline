@@ -1,6 +1,5 @@
 import type { Entry, Loc, Run, TermType } from './types'
 import { computeFootage, type SpanCalc, type TailCalc, type Who } from './footage'
-import { cablePass } from './edits'
 import { addDays, billingDay, weekStart } from './dates'
 
 /**
@@ -56,9 +55,8 @@ export function replayWork(history: Version[]): Work[] {
       put({ key: `t:${t.term.id}`, group: `t:${t.term.id}`, tail: t, span: null, is: { ft: t.ft, type: t.type }, who: t.who, used: t.used, places: [t.term.id] })
     for (const r of f.runs) r.spans.forEach((s, i) => {
       if (!s.who || s.ft == null) return
-      // Spans of a named cable follow the order of its marks, so they go by their two pins (and which pass), not by position.
-      const pin = (l: Loc | null, e?: Entry) => `${l?.id}${cablePass(e?.cable_key) > 1 ? `#${cablePass(e?.cable_key)}` : ''}`
-      const key = `r:${r.run.id}:${r.run.points.length ? i : `${pin(s.a, s.used[0])}>${pin(s.b, s.used[1])}`}`
+      // Spans of a named cable follow the order of its marks, so they go by their two pins, not by position.
+      const key = `r:${r.run.id}:${r.run.points.length ? i : `${s.a?.id}>${s.b?.id}`}`
       put({ key, group: `r:${r.run.id}`, tail: null, span: s, is: { ft: s.ft, type: null }, who: s.who, used: s.used, places: [r.run.id, s.a?.id, s.b?.id].filter((x): x is string => !!x) })
     })
 
