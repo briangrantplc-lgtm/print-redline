@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { oneAtATime, watchLive } from '../lib/live'
 import { buildWorkbook, locNames, type ReportData } from '../lib/report'
-import { computeFootage, type TailCalc, type Who } from '../lib/footage'
+import { LONG_SPAN_FT, computeFootage, type TailCalc, type Who } from '../lib/footage'
 import { billing, dayTotals, downloadTemplate, findTemplate, finished, uploadTemplate, type TemplateRef } from '../lib/billing'
 import { addDays, billingDay, weekStart } from '../lib/dates'
 import type { Version } from '../lib/ledger'
@@ -150,6 +150,7 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
   // Terminals finished inside the chosen dates and crew: the ones whose feet are in the totals.
   const counted = (t: TailCalc) => t.ft != null && (!t.who || keep(t.who))
   const done = f?.tails.filter(counted) ?? []
+  const long = f?.runs.filter((r) => !r.run.points.length).flatMap((r) => r.spans.filter((s) => s.how === 'marks' && s.ft! > LONG_SPAN_FT && (!s.who || keep(s.who)))) ?? []
   const total = f ? f.totals.cable + f.totals.tails : 0
 
   return (
@@ -186,6 +187,10 @@ export default function Report({ job, onClose }: { job: Job; onClose: () => void
               <div><small>Coil (in cable)</small><b>{ft(f.totals.coil)}</b></div>
             </div>
             <p className="muted small">Worked out live from the latest tic marks: cable = end mark − start mark of each span, tails = end tic at the splice − starting tic at the terminal.</p>
+            {long.length > 0 && (
+              <p className="msg small">Check these long spans. A mark may be on the wrong cable, or the cable changed reels. They are counted in the totals: {long.map((s) =>
+                `${s.run.label || s.run.cable_size} from ${nm(s.a)} (${s.markA}) to ${nm(s.b)} (${s.markB}), ${ft(s.ft!)}`).join('; ')}</p>
+            )}
             <button className="primary" onClick={download} disabled={busy || template === undefined || (!data.entries.length && !data.runs.length)}>
               {busy ? 'Working…' : template ? 'Download billing + footage (Excel)' : 'Download spreadsheet (Excel)'}
             </button>

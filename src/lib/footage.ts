@@ -15,6 +15,9 @@ import type { Entry, Loc, Run, TermType } from './types'
  *    cable's footage is its highest mark minus its lowest, splice P./T. slack included.
  */
 
+/** Neighbouring marks of a named cable further apart than this are probably on two different cables, or two reels. */
+export const LONG_SPAN_FT = 500
+
 export type Who = { date: string; crew: string; worker: string }
 export type SpanCalc = { run: Run; a: Loc | null; b: Loc | null; markA: number | null; markB: number | null; ft: number | null; planned: number | null; how: 'marks' | 'typed' | null; who: Who | null; used: Entry[] }
 export type RunCalc = { run: Run; spans: SpanCalc[]; placed: number; planned: number; start: number | null; end: number | null }
